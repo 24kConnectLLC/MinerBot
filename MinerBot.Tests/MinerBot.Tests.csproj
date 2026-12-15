@@ -27,6 +27,13 @@
     <None Include="..\deploy\compose.yml" Link="bot-source\compose.yml" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 
+  <!-- The contract files the website copies, which MinerBot.Shared.Tests keeps, with their reader: BotWordsContractTests holds
+       their parts about the bot to the bot's own code -->
+  <ItemGroup>
+    <Compile Include="..\MinerBot.Shared.Tests\Contracts\ContractFile.cs" Link="Contracts\ContractFile.cs" />
+    <None Include="..\MinerBot.Shared.Tests\Contracts\*.json" Link="Contracts\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.11.0" />
     <PackageReference Include="xunit.runner.visualstudio" Version="4.0.1">

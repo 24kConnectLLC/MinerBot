@@ -58,6 +58,13 @@
     <None Include="..\MinerBot 2.0\Jobs\*.cs" Link="bot-source\Jobs\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 
+  <!-- The contract files the website copies, which MinerBot.Shared.Tests keeps, with their reader: DashboardContractTests holds
+       the dashboard's own parts of them to its code -->
+  <ItemGroup>
+    <Compile Include="..\MinerBot.Shared.Tests\Contracts\ContractFile.cs" Link="Contracts\ContractFile.cs" />
+    <None Include="..\MinerBot.Shared.Tests\Contracts\*.json" Link="Contracts\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+  </ItemGroup>
+
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="10.0.13" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.11.0" />
