@@ -9,7 +9,7 @@ namespace DataAccessLibrary.Requests
     // pages' reads give every time through Readable and never the key or the signature.
     public class BotRequestQueue : DbBaseConnection, IBotRequestQueue, IBotRequestReads
     {
-        // The columns a page reads: every one but the key and the signature, with each time through Readable
+        // The columns a page reads: all but the key, the signature and signed_with, each time through Readable
         static readonly string PageColumns = $@"c.id, c.kind, c.actor_id, c.actor_name, c.actor_role, c.guild_id, c.channel_id, c.argument,
                                                {Readable("c.created_at")}, {Readable("c.expires_at")}, c.state, c.run_id,
                                                {Readable("c.claimed_at")}, {Readable("c.ended_at")}, c.result, c.result_number, c.dm_state";

@@ -64,10 +64,16 @@ namespace DataAccessLibrary.Tests
             Assert.True(logger.Logged(LogLevel.Information, "Applied migration 0003_guilds"));
             Assert.True(logger.Logged(LogLevel.Information, "Applied migration 0004_bot_requests"));
             Assert.True(logger.Logged(LogLevel.Information, "Applied migration 0005_posting"));
+            Assert.True(logger.Logged(LogLevel.Information, "Applied migration 0006_request_signer"));
 
             // The status row's column for the run that keeps its posts, which an older bot's writes leave alone
             Assert.Equal(["bigint(20) unsigned"], await db.RootQueryAsync<string>(
                 "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @database AND TABLE_NAME = 'bot_status' AND COLUMN_NAME = 'posting_run_id' AND IS_NULLABLE = 'YES'",
+                new { database }));
+
+            // The request table's column for the key that verified each request, the last one, which may be NULL
+            Assert.Equal(["varchar(6)"], await db.RootQueryAsync<string>(
+                "SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @database AND TABLE_NAME = 'bot_commands' AND COLUMN_NAME = 'signed_with' AND IS_NULLABLE = 'YES' AND ORDINAL_POSITION = (SELECT MAX(ORDINAL_POSITION) FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = @database AND TABLE_NAME = 'bot_commands')",
                 new { database }));
         }
 
@@ -89,7 +95,7 @@ namespace DataAccessLibrary.Tests
             Assert.Equal(MigrationScript.Embedded()[^1].Version, result.Version);
             Assert.Equal(rowsBefore, await db.RootQueryAsync<(int, string, DateTime)>($"SELECT `version`, `checksum`, applied_at FROM {quoted}.schema_version ORDER BY `version`"));
             Assert.Equal(tablesBefore, await CreateStatementsAsync(quoted, await TablesAsync(database)));
-            Assert.True(logger.Logged(LogLevel.Information, "The database is up to date at version 5"));
+            Assert.True(logger.Logged(LogLevel.Information, "The database is up to date at version 6"));
         }
 
         async Task<List<string>> CreateStatementsAsync(string quotedDatabase, List<string> tables)

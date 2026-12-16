@@ -16,7 +16,8 @@ Where everything is
                            (bootstrap.sh wrote it; never in Git); the connection strings in bot.env and dashboard.env
                            name the databases too
   bot.env                  the bot's settings and secrets (./fill-secrets.sh changes the secrets; ./setup-dashboard.sh
-                           writes REQUEST_SIGNING_KEY)
+                           writes REQUEST_SIGNING_KEY; SITE_REQUEST_SIGNING_KEY is the website's key, empty until the
+                           website signs requests)
   dashboard.env            the dashboard's settings and secrets (./setup-dashboard.sh writes it)
   dashboard.env.previous   dashboard.env as it was before setup's last change
   compose.yml              how both containers run
@@ -89,7 +90,9 @@ which wins over dashboard.env.
 
 Values in bot.env and dashboard.env follow one safe-character rule: printable ASCII only; none of $, ", ', \ and the
 backtick; no space at the start or the end; no # right after a space; spaces inside a value are fine. Compose and
-docker run --env-file take any other value differently.
+docker run --env-file take any other value differently. Each setting is one line, NAME=value, with the name at the
+very start: Compose also reads an indented line, one after export, or one with a space or a colon after the name, and
+takes the last line for a name, but the scripts read only NAME= at the start of a line.
 
 
 When a setting changes
@@ -104,9 +107,26 @@ When a setting changes
   The proxy key or the dashboard's database password is suspected leaked
       ./setup-dashboard.sh --no-questions --rotate-proxy-key, or --rotate-db-password
   The request-signing key is suspected leaked, or the nightly check says its copies differ
+      For a leak, first run ./status.sh --check. If it says bot.env's SITE_REQUEST_SIGNING_KEY is the same key as its
+      REQUEST_SIGNING_KEY, or the owner's direct messages say the server's key "is the site's key too", the website
+      holds the leaked key as well, and the rotation alone would leave it valid as the website's, with nothing left for
+      --check to report: follow the website's entry below instead, which rotates this key too. Otherwise:
       ./setup-dashboard.sh --no-questions --rotate-request-key, or without it to make the copies agree. The key is in
       bot.env and dashboard.env, and each container reads its file only when it's created: setup writes bot.env first,
       then dashboard.env, and recreates the dashboard, then the bot, which is offline for about 30 seconds.
+  The website's request-signing key is suspected leaked, or its requests must stop
+      First run ./status.sh --check. If it says bot.env's SITE_REQUEST_SIGNING_KEY is the same key as its
+      REQUEST_SIGNING_KEY, or the owner's direct messages have said the server's key "is the site's key too" (they say
+      it from the keys the bot ran with, so they still show it after the line has changed), the website's key may be
+      the server's as well, and emptying the line below alone would leave it valid: also run
+      ./setup-dashboard.sh --no-questions --rotate-request-key, which gives the dashboard and request.sh a key of their
+      own. Empty SITE_REQUEST_SIGNING_KEY in bot.env, keeping the line, then recreate the bot:
+      docker compose up -d --no-build --no-deps --force-recreate bot
+      It then refuses everything the website signs; the dashboard and request.sh keep working. Check: ./status.sh says
+      "Site request key: none in bot.env, so the bot takes no requests from the website", and ./status.sh --check has
+      no line about either request-signing key. Anything else means the cut-off didn't take: look at every line of
+      bot.env that names SITE_REQUEST_SIGNING_KEY, since Compose gives the bot the last one it reads. The owner's
+      direct messages say which key signed each request, or that one key was held as both.
   A pull request changed the nginx file (deploy.sh says so, once the dashboard of that commit runs)
       ./setup-dashboard.sh --no-questions (over SSH without a terminal, with the owner's go-ahead: --no-questions --yes)
   WHM's piped logging goes off or on

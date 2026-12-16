@@ -28,7 +28,7 @@ namespace MinerBot_2._0.Requests
         public Task? DmGoing { get; init; }
     }
 
-    // What the bot does for each kind of the dashboard's requests, and what it checks first, which a refusal then says. Each
+    // What the bot does for each kind of signed request, and what it checks first, which a refusal then says. Each
     // action ends within its kind's limit: a call past it carries on in the background, and the outcome says it may or may
     // not have happened, apart from a lookup, which changes nothing, and so has failed, and a job's run, which has started,
     // and so is done while it still runs. A reconnect whose Steam isn't back in time is done too: its disconnect happened.
@@ -136,8 +136,9 @@ namespace MinerBot_2._0.Requests
             return null;
         }
 
-        // The action, once the request is taken
-        public Task<RequestOutcome> ActAsync(RequestKind kind, BotRequestRow row, CancellationToken stop) => kind.Word switch
+        // The action, once the request is taken. sameKeys: the bot holds one key as both, so the sign-in message can't name
+        // its writer from the key alone.
+        public Task<RequestOutcome> ActAsync(RequestKind kind, BotRequestRow row, bool sameKeys, CancellationToken stop) => kind.Word switch
         {
             RequestKinds.CachesClear => Task.FromResult(ClearCaches()),
             RequestKinds.JobNotifications or RequestKinds.JobColors => RunJobAsync(kind, row, stop),
@@ -150,7 +151,7 @@ namespace MinerBot_2._0.Requests
             RequestKinds.GuildRefresh => RefreshAsync(kind, row, stop),
             RequestKinds.SteamLookup => LookUpAsync(kind, row, stop),
             RequestKinds.GuildLeave => LeaveAsync(kind, row, stop),
-            RequestKinds.OwnerSigninAlert => TellAboutSigninAsync(kind, row, stop),
+            RequestKinds.OwnerSigninAlert => TellAboutSigninAsync(kind, row, sameKeys, stop),
             _ => throw new ArgumentException($"{kind.Word} has no action here", nameof(kind))
         };
 
@@ -421,9 +422,9 @@ namespace MinerBot_2._0.Requests
         }
 
         // The message is the action: who signed in is who asked, and when is when they asked, so no address can reach it
-        async Task<RequestOutcome> TellAboutSigninAsync(RequestKind kind, BotRequestRow row, CancellationToken stop)
+        async Task<RequestOutcome> TellAboutSigninAsync(RequestKind kind, BotRequestRow row, bool sameKeys, CancellationToken stop)
         {
-            var sending = alerts.SendAsync(RequestTexts.SigninMessage(row), RequestTexts.SigninRecord(row.id));
+            var sending = alerts.SendAsync(RequestTexts.SigninMessage(row, sameKeys), RequestTexts.SigninRecord(row.id));
 
             try
             {

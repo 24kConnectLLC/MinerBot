@@ -165,13 +165,16 @@ namespace MinerBot.Dashboard.Tests
 
         // The bot refuses a row in another form, or one whose signature didn't match, as not the dashboard's; every other
         // reason its event gives comes after the signature passed, so the dashboard signed that row, and the banner says the
-        // two apps run different versions rather than blaming a forger or the keys. A detail it can't read keeps the forger's
-        // words. Fails if every refusal gets them.
+        // two apps run different versions rather than blaming a forger or the keys. A row in another form reads so in the
+        // words of the bots before port M2, which named the dashboard, and in today's. A detail it can't read keeps the
+        // forger's words. Fails if every refusal gets them.
         [Theory]
         [InlineData("request 99 refused: its signature didn't match", false)]
         [InlineData("request 99 refused: it isn't in the form the dashboard writes", false)]
+        [InlineData("request 99 refused: it isn't in the form MinerBot's staff pages write", false)]
         [InlineData("requests 98 to 99 refused: their signature didn't match (2 in one minute)", false)]
         [InlineData("requests 98 to 99 refused: they aren't in the form the dashboard writes (2 in one minute)", false)]
+        [InlineData("requests 98 to 99 refused: they aren't in the form MinerBot's staff pages write (2 in one minute)", false)]
         [InlineData(null, false)]
         [InlineData("request 99 (guild.leave) refused: its role may not ask for its kind", true)]
         [InlineData("request 99 refused: its kind isn't on the bot's list", true)]
@@ -231,10 +234,14 @@ namespace MinerBot.Dashboard.Tests
         }
 
         // The bot's words for its reasons, read from its source, so the two can't drift: the two for a row the dashboard
-        // didn't sign each hold words banner 4 looks for, and none of the rest does, for one request or for many
+        // didn't sign each hold words banner 4 looks for, and none of the rest does, for one request or for many. Every
+        // phrase banner 4 looks for is the bot's today, or one of an earlier bot's, which a rollback can bring back and whose
+        // events stay in the banner's day: those are listed here, so no other phrase can join, and none of them can go.
         [Fact]
         public void TheUnsignedReasonsAreTheBotsOwnWords()
         {
+            string[] earlierBots = ["the form the dashboard writes"];
+
             var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "bot-source", "RequestTexts.cs"));
             var reasons = new[] { "One", "Many" }
                 .Select(name => Regex.Match(source, $@"static string {name}\(Rejection reason\) => reason switch\s*\{{(.*?)\}};", RegexOptions.Singleline))
@@ -251,6 +258,12 @@ namespace MinerBot.Dashboard.Tests
             foreach (var (reason, words) in reasons)
                 Assert.True(RequestBanners.UnsignedReasons.Any(unsigned => words.Contains(unsigned, StringComparison.Ordinal)) == (reason is "Form" or "Signature"),
                     $"Banner 4 reads the bot's words for {reason}, \"{words}\", the wrong way");
+
+            foreach (var unsigned in RequestBanners.UnsignedReasons)
+                Assert.True(reasons.Any(reason => reason.Words.Contains(unsigned, StringComparison.Ordinal)) != earlierBots.Contains(unsigned),
+                    $"Banner 4 looks for \"{unsigned}\", which is neither the bot's words today nor an earlier bot's listed here");
+
+            Assert.All(earlierBots, earlier => Assert.Contains(earlier, RequestBanners.UnsignedReasons));
         }
 
         // The bot records that its requests are off once a run, and the events carry no run, so only one at or after this
@@ -399,9 +412,13 @@ namespace MinerBot.Dashboard.Tests
 
         // The pages read the latest refusal of a row the dashboard didn't sign when the bot's latest refusal was of one it
         // signed, as after a deploy of one app: the Overview's and the controls page's banner 4, and the Sessions page's check
-        // of requests, name the newer of two such rows first and then the signed one. Fails if they read only the latest.
-        [Fact]
-        public async Task AnEarlierUnsignedRefusalShowsAfterALaterSignedOne()
+        // of requests, name the newer of two such rows first and then the signed one, whether the newer is in another form in
+        // today's words or in an earlier bot's, as a rollback brings back. Fails if they read only the latest, or search for
+        // one bot's words alone.
+        [Theory]
+        [InlineData("it isn't in the form MinerBot's staff pages write")]
+        [InlineData("it isn't in the form the dashboard writes")]
+        public async Task AnEarlierUnsignedRefusalShowsAfterALaterSignedOne(string inAnotherForm)
         {
             var db = await fixture.ReadyBotAsync();
             await using var factory = new DashboardFactory(db);
@@ -410,7 +427,7 @@ namespace MinerBot.Dashboard.Tests
             await db.Status().AddEvents(
             [
                 StatusSteps.Event(1, now.AddHours(-3), EventWords.RequestRejected, EventLevel.Warning, "request 97 refused: its signature didn't match"),
-                StatusSteps.Event(2, now.AddHours(-2), EventWords.RequestRejected, EventLevel.Warning, "request 98 refused: it isn't in the form the dashboard writes"),
+                StatusSteps.Event(2, now.AddHours(-2), EventWords.RequestRejected, EventLevel.Warning, "request 98 refused: " + inAnotherForm),
                 StatusSteps.Event(3, now.AddHours(-1), EventWords.RequestRejected, EventLevel.Warning, "request 99 (guild.leave) refused: its role may not ask for its kind")
             ]);
             var owner = factory.Visitor("198.51.100.234");

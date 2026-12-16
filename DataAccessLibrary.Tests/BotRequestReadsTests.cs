@@ -70,7 +70,7 @@ namespace DataAccessLibrary.Tests
             string? state = null)
         {
             var id = await AddAsync(db, Request(kind, askedAt, guildId: guildId));
-            Assert.True(await db.Requests().Claim(id, runId, claimedAt));
+            Assert.True(await db.Requests().Claim(id, runId, claimedAt, RequestSigners.Server));
 
             if (state != null)
                 Assert.True(await db.Requests().Finish(id, runId, state, "Ended", null, claimedAt.AddSeconds(1)));
@@ -82,7 +82,7 @@ namespace DataAccessLibrary.Tests
         static async Task<ulong> DecidedAsync(MariaDbFixture db, string kind, DateTime askedAt, string state, ulong actorId = OwnerId)
         {
             var id = await AddAsync(db, Request(kind, askedAt, actorId));
-            Assert.True(await db.Requests().Decide(id, Run, state, state == RequestStates.Refused ? "Refused" : "Expired", askedAt.AddSeconds(1)));
+            Assert.True(await db.Requests().Decide(id, Run, state, state == RequestStates.Refused ? "Refused" : "Expired", askedAt.AddSeconds(1), null));
             return id;
         }
 

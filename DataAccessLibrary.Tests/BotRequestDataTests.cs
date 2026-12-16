@@ -49,8 +49,9 @@ namespace DataAccessLibrary.Tests
             return queue.RunInTransaction(transaction => queue.AddRequest(fields, RequestSigning.Sign(Key, fields), transaction));
         }
 
-        // Added, then taken by the run given at the time given
-        static async Task<ulong> TakenAsync(MariaDbFixture db, ulong runId, DateTime claimedAt, string kind = RequestKinds.CachesClear, ulong? guildId = null)
+        // Added, then taken by the run given at the time given, verified with the key given
+        static async Task<ulong> TakenAsync(MariaDbFixture db, ulong runId, DateTime claimedAt, string kind = RequestKinds.CachesClear, ulong? guildId = null,
+            string signedWith = RequestSigners.Server)
         {
             var details = RequestKinds.Find(kind)!;
             var argument = details.Argument switch
@@ -62,7 +63,7 @@ namespace DataAccessLibrary.Tests
             var id = await AddAsync(db, Request(kind, claimedAt.AddSeconds(-1), guildId ?? (details.NeedsServer ? GuildId : null),
                 details.NeedsChannel ? ChannelId : null, argument));
 
-            Assert.True(await db.Requests().Claim(id, runId, claimedAt));
+            Assert.True(await db.Requests().Claim(id, runId, claimedAt, signedWith));
             return id;
         }
 
@@ -127,7 +128,7 @@ namespace DataAccessLibrary.Tests
             var ours = await TakenAsync(db, Run, Noon.AddSeconds(1));
             var theirs = await TakenAsync(db, OtherRun, Noon.AddSeconds(1));
             var decided = await AddAsync(db, Request());
-            Assert.True(await requests.Decide(decided, Run, RequestStates.Refused, "Refused", Noon.AddSeconds(1)));
+            Assert.True(await requests.Decide(decided, Run, RequestStates.Refused, "Refused", Noon.AddSeconds(1), null));
             var finished = await TakenAsync(db, Run, Noon.AddSeconds(1));
             Assert.True(await requests.Finish(finished, Run, RequestStates.Done, "Done", null, Noon.AddSeconds(2)));
             var waitingLater = await AddAsync(db, Request(RequestKinds.StatusSet));
@@ -147,7 +148,7 @@ namespace DataAccessLibrary.Tests
             var db = await StartAsync();
             var id = await AddAsync(db, Request());
 
-            var claims = await Task.WhenAll(Enumerable.Range(1, 8).Select(run => db.Requests().Claim(id, (ulong)run, Noon.AddSeconds(1))));
+            var claims = await Task.WhenAll(Enumerable.Range(1, 8).Select(run => db.Requests().Claim(id, (ulong)run, Noon.AddSeconds(1), RequestSigners.Server)));
 
             Assert.Single(claims, claimed => claimed);
             var row = await RowAsync(id);
@@ -155,7 +156,7 @@ namespace DataAccessLibrary.Tests
             Assert.Equal((ulong)(Array.IndexOf(claims, true) + 1), row.run_id);
             Assert.Equal(Noon.AddSeconds(1), row.claimed_at);
 
-            Assert.False(await db.Requests().Claim(id, Run, Noon.AddSeconds(2)));
+            Assert.False(await db.Requests().Claim(id, Run, Noon.AddSeconds(2), RequestSigners.Server));
             Assert.Equal(row.run_id, (await RowAsync(id)).run_id);
         }
 
@@ -168,11 +169,11 @@ namespace DataAccessLibrary.Tests
             var fields = Request();
             var id = await AddAsync(db, fields);
 
-            Assert.False(await requests.Claim(id, Run, fields.ExpiresAt));
-            Assert.False(await requests.Claim(id, Run, fields.ExpiresAt.AddMinutes(1)));
+            Assert.False(await requests.Claim(id, Run, fields.ExpiresAt, RequestSigners.Server));
+            Assert.False(await requests.Claim(id, Run, fields.ExpiresAt.AddMinutes(1), RequestSigners.Server));
             Assert.Null((await RowAsync(id)).state);
 
-            Assert.True(await requests.Claim(id, Run, fields.ExpiresAt.AddMilliseconds(-1)));
+            Assert.True(await requests.Claim(id, Run, fields.ExpiresAt.AddMilliseconds(-1), RequestSigners.Server));
             Assert.Equal(RequestStates.Running, (await RowAsync(id)).state);
         }
 
@@ -186,14 +187,14 @@ namespace DataAccessLibrary.Tests
             var taken = await TakenAsync(db, Run, Noon.AddSeconds(1));
             var waiting = await AddAsync(db, Request());
 
-            Assert.False(await requests.Decide(taken, OtherRun, RequestStates.Expired, "Expired", Noon.AddMinutes(3)));
+            Assert.False(await requests.Decide(taken, OtherRun, RequestStates.Expired, "Expired", Noon.AddMinutes(3), null));
             var row = await RowAsync(taken);
             Assert.Equal((RequestStates.Running, (ulong?)Run, (DateTime?)Noon.AddSeconds(1), (DateTime?)null, (string?)null),
                 (row.state, row.run_id, row.claimed_at, row.ended_at, row.result));
 
-            Assert.True(await requests.Decide(waiting, OtherRun, RequestStates.Refused, "Refused", Noon.AddSeconds(2)));
-            Assert.False(await requests.Decide(waiting, Run, RequestStates.Expired, "Expired", Noon.AddSeconds(3)));
-            Assert.False(await requests.Claim(waiting, Run, Noon.AddSeconds(3)));
+            Assert.True(await requests.Decide(waiting, OtherRun, RequestStates.Refused, "Refused", Noon.AddSeconds(2), null));
+            Assert.False(await requests.Decide(waiting, Run, RequestStates.Expired, "Expired", Noon.AddSeconds(3), null));
+            Assert.False(await requests.Claim(waiting, Run, Noon.AddSeconds(3), RequestSigners.Server));
             row = await RowAsync(waiting);
             Assert.Equal((RequestStates.Refused, (ulong?)OtherRun, (DateTime?)null, (DateTime?)Noon.AddSeconds(2), "Refused"),
                 (row.state, row.run_id, row.claimed_at, row.ended_at, row.result));
@@ -226,7 +227,7 @@ namespace DataAccessLibrary.Tests
 
             // A request that was decided rather than taken has no end to write, even by the run that decided it
             var decided = await AddAsync(db, Request());
-            Assert.True(await requests.Decide(decided, Run, RequestStates.Refused, "Refused", Noon.AddSeconds(5)));
+            Assert.True(await requests.Decide(decided, Run, RequestStates.Refused, "Refused", Noon.AddSeconds(5), null));
             Assert.False(await requests.Finish(decided, Run, RequestStates.Done, "Done", null, Noon.AddSeconds(6)));
             Assert.Equal(RequestStates.Refused, (await RowAsync(decided)).state);
 
@@ -252,7 +253,7 @@ namespace DataAccessLibrary.Tests
             Assert.True(await requests.Finish(ended, OtherRun, RequestStates.Done, "Done", null, Noon.AddSeconds(4)));
             var waiting = await AddAsync(db, Request(at: startedAt));
             var decided = await AddAsync(db, Request());
-            Assert.True(await requests.Decide(decided, OtherRun, RequestStates.Expired, "Expired", Noon.AddMinutes(5)));
+            Assert.True(await requests.Decide(decided, OtherRun, RequestStates.Expired, "Expired", Noon.AddMinutes(5), null));
 
             var swept = await requests.SweepOtherRuns(Run, startedAt, "The bot stopped while this ran, so it may or may not have happened.", startedAt.AddSeconds(5));
 
@@ -282,10 +283,10 @@ namespace DataAccessLibrary.Tests
             var at = new DateTime(2031, 1, 2, 3, 4, 5, 678, DateTimeKind.Utc);
 
             var taken = await AddAsync(db, Request(at: at));
-            Assert.True(await requests.Claim(taken, Run, at.AddMilliseconds(1)));
+            Assert.True(await requests.Claim(taken, Run, at.AddMilliseconds(1), RequestSigners.Server));
             Assert.True(await requests.Finish(taken, Run, RequestStates.Done, "Done", null, at.AddMilliseconds(2)));
             var decided = await AddAsync(db, Request(at: at));
-            Assert.True(await requests.Decide(decided, Run, RequestStates.Expired, "Expired", at.AddMilliseconds(3)));
+            Assert.True(await requests.Decide(decided, Run, RequestStates.Expired, "Expired", at.AddMilliseconds(3), null));
             await requests.SavePause(true, "Testing", at.AddMilliseconds(4), OwnerId, taken, at.AddMilliseconds(5));
             await requests.SaveStatus("Testing", at.AddMilliseconds(6), OwnerId, taken, at.AddMilliseconds(7));
 
@@ -316,9 +317,9 @@ namespace DataAccessLibrary.Tests
             var resumed = await TakenAsync(db, OtherRun, Noon.AddSeconds(2), RequestKinds.PostsResume);
             var earlier = await TakenAsync(db, OtherRun, Noon.AddMilliseconds(-1), RequestKinds.PostsPause);
             var refused = await AddAsync(db, Request(RequestKinds.PostsPause, Noon.AddSeconds(3), argument: "Testing"));
-            Assert.True(await requests.Decide(refused, Run, RequestStates.Refused, "Refused", Noon.AddSeconds(3)));
+            Assert.True(await requests.Decide(refused, Run, RequestStates.Refused, "Refused", Noon.AddSeconds(3), null));
             var expired = await AddAsync(db, Request(RequestKinds.PostsResume, Noon.AddSeconds(3)));
-            Assert.True(await requests.Decide(expired, Run, RequestStates.Expired, "Expired", Noon.AddMinutes(11)));
+            Assert.True(await requests.Decide(expired, Run, RequestStates.Expired, "Expired", Noon.AddMinutes(11), null));
             var lookup = await TakenAsync(db, Run, Noon.AddSeconds(4), RequestKinds.SteamLookup);
             var running = await TakenAsync(db, Run, Noon.AddSeconds(5), RequestKinds.GuildTestMessage, GuildId);
             await TakenAsync(db, OtherRun, Noon.AddSeconds(6), RequestKinds.GuildTestMessage, OtherGuildId);
@@ -488,9 +489,41 @@ namespace DataAccessLibrary.Tests
             Assert.NotNull(await requests.GetRequest(after));
 
             Assert.True(await requests.Decide(zero, Run, RequestStates.Refused, $"The bot couldn't read this request ({unreadable.GetType().Name}), so it didn't act on it.",
-                Noon.AddSeconds(1)));
+                Noon.AddSeconds(1), null));
             Assert.Equal([before, after], await requests.ListOpenIds(Run, 20, restartOnly: false));
             Assert.Equal(RequestStates.Refused, (await fixture.RootQueryAsync<string>($"SELECT state FROM {MariaDbFixture.RequestTable} WHERE id = @zero", new { zero })).Single());
+        }
+
+        // The key that verified a request goes on its row with the bot's verdict, a decision or a claim, and nothing after
+        // changes it: its end, its message's state and a sweep leave it. A decision made before the signature passed writes
+        // none. The bot's reads give it back, and so do the dashboard's.
+        [Fact]
+        public async Task TheKeyThatVerifiedIsWrittenWithTheVerdict()
+        {
+            var db = await StartAsync();
+            var requests = db.Requests();
+            var taken = await AddAsync(db, Request());
+            var refused = await AddAsync(db, Request());
+            var forged = await AddAsync(db, Request());
+            var swept = await AddAsync(db, Request(at: Noon.AddSeconds(-30)));
+
+            Assert.True(await requests.Claim(taken, Run, Noon.AddSeconds(1), RequestSigners.Site));
+            Assert.True(await requests.Decide(refused, Run, RequestStates.Refused, "Refused", Noon.AddSeconds(1), RequestSigners.Server));
+            Assert.True(await requests.Decide(forged, Run, RequestStates.Refused, "Refused", Noon.AddSeconds(1), null));
+            Assert.True(await requests.Claim(swept, OtherRun, Noon.AddSeconds(-29), RequestSigners.Site));
+
+            Assert.True(await requests.Finish(taken, Run, RequestStates.Done, "Done", null, Noon.AddSeconds(2)));
+            Assert.True(await requests.SetDm(taken, RequestDmStates.Sent));
+            Assert.Single(await requests.SweepOtherRuns(Run, Noon, "Unknown", Noon.AddSeconds(3)));
+
+            Assert.Equal((RequestStates.Done, (string?)RequestSigners.Site), ((await RowAsync(taken)).state, (await RowAsync(taken)).signed_with));
+            Assert.Equal((RequestStates.Refused, (string?)RequestSigners.Server), ((await RowAsync(refused)).state, (await RowAsync(refused)).signed_with));
+            Assert.Equal((RequestStates.Refused, (string?)null), ((await RowAsync(forged)).state, (await RowAsync(forged)).signed_with));
+            Assert.Equal((RequestStates.Unknown, (string?)RequestSigners.Site), ((await RowAsync(swept)).state, (await RowAsync(swept)).signed_with));
+
+            Assert.Equal(RequestSigners.Site, (await requests.GetRequest(taken))?.signed_with);
+            Assert.Equal(RequestSigners.Server, (await db.RequestQueue().GetRequest(refused))?.signed_with);
+            Assert.Null((await db.RequestQueue().GetRequest(forged))?.signed_with);
         }
 
         // Written once: a duplicate direct message, or a second write of the first, can't change what the first said
@@ -507,7 +540,8 @@ namespace DataAccessLibrary.Tests
             Assert.False(await requests.SetDm(id + 1, RequestDmStates.Sent));
         }
 
-        // The restarts an earlier run took and finished, in the time given, whose direct message never went
+        // The restarts an earlier run took and finished, in the time given, whose direct message never went, with who asked
+        // and the key that verified each, which the message the next run sends names
         [Fact]
         public async Task UntoldRestartsAreEarlierRunsDoneRestartsWithoutADm()
         {
@@ -516,7 +550,7 @@ namespace DataAccessLibrary.Tests
 
             async Task<ulong> RestartAsync(ulong runId, DateTime claimedAt, string state = RequestStates.Done, string kind = RequestKinds.BotRestart)
             {
-                var id = await TakenAsync(db, runId, claimedAt, kind);
+                var id = await TakenAsync(db, runId, claimedAt, kind, signedWith: RequestSigners.Site);
                 Assert.True(await requests.Finish(id, runId, state, "The bot is restarting.", null, claimedAt.AddSeconds(1)));
                 return id;
             }
@@ -532,7 +566,7 @@ namespace DataAccessLibrary.Tests
             var rows = await requests.ListUntoldRestarts(Run, Noon.AddHours(-1));
 
             Assert.Equal([untold], rows.Select(row => row.id));
-            Assert.Equal(("Test Owner", OwnerId), (rows[0].actor_name, rows[0].actor_id));
+            Assert.Equal(("Test Owner", OwnerId, (string?)RequestSigners.Site), (rows[0].actor_name, rows[0].actor_id, rows[0].signed_with));
         }
     }
 }

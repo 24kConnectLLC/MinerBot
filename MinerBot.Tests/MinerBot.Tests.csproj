@@ -19,12 +19,17 @@
 
   <!-- The bot's start and its image, which HeartbeatTests read: neither can run in a test without reaching Discord. And
        the deploy's wait for the bot's health, which the image's health check and a requested restart's wait must outlast,
-       and the restart policy a requested restart depends on. -->
+       and the restart policy a requested restart depends on. And the request checks, whose compare of a signature with
+       each key RequestWorkerTests reads, since no test can time it, and the runbooks, whose notes on the request-signing
+       keys, and the owner's messages they quote, RequestWorkerTests holds to what the bot does and says. -->
   <ItemGroup>
     <None Include="..\MinerBot 2.0\Program.cs" Link="bot-source\Program.cs" CopyToOutputDirectory="PreserveNewest" Visible="false" />
     <None Include="..\MinerBot 2.0\Dockerfile" Link="bot-source\Dockerfile" CopyToOutputDirectory="PreserveNewest" Visible="false" />
     <None Include="..\deploy\common.sh" Link="bot-source\common.sh" CopyToOutputDirectory="PreserveNewest" Visible="false" />
     <None Include="..\deploy\compose.yml" Link="bot-source\compose.yml" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="..\deploy\README.md" Link="bot-source\deploy-README.md" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="..\deploy\README.txt" Link="bot-source\deploy-README.txt" CopyToOutputDirectory="PreserveNewest" Visible="false" />
+    <None Include="..\MinerBot 2.0\Requests\RequestChecks.cs" Link="bot-source\RequestChecks.cs" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 
   <!-- The contract files the website copies, which MinerBot.Shared.Tests keeps, with their reader: BotWordsContractTests holds

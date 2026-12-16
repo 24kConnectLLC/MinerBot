@@ -113,6 +113,11 @@ namespace MinerBot.Dashboard.Tests
 
             // Every job the file gives the bot has a name of its own and its schedule in words
             Assert.All(ContractFile.Objects(file["bot"]!["jobs"]), job => Assert.NotNull(JobWords.Schedule(ContractFile.Word(job["cron"])!)));
+
+            // Banner 4 looks for exactly the words the bot's side lists for a row it couldn't tell was signed: today's bot's,
+            // and the earlier bots', which MinerBot.Tests holds to the bot's code
+            Assert.Equal(file["bot"]!["unsigned_reasons_hex"]!.AsArray().Select(hex => ContractFile.Text(hex)!).Order(StringComparer.Ordinal),
+                RequestBanners.UnsignedReasons.Order(StringComparer.Ordinal));
         }
     }
 }

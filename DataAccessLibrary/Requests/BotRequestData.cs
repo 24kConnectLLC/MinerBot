@@ -3,17 +3,17 @@ using MinerBot.Shared.Requests;
 
 namespace DataAccessLibrary.Requests
 {
-    // The dashboard's requests to the bot as the bot reads and answers them, and the settings only those requests change, in
-    // MinerBot's own database, with the bot's own login. The dashboard adds a request and never changes it. The bot decides
-    // one refused or expired without taking it, or takes it with one conditional UPDATE that only one call can win, then
-    // writes how it ended. Writes aren't tried again, because the first try may have gone through, so each says in its WHERE
-    // when it applies, and returns whether this call matched the row: MySql.Data counts the rows a statement matched.
-    // Every time is the bot's own clock, which it passes in, never the server's.
+    // The signed requests to the bot as the bot reads and answers them, and the settings only those requests change, in
+    // MinerBot's own database, with the bot's own login. The dashboard, request.sh and the website add a request and never
+    // change it. The bot decides one refused or expired without taking it, or takes it with one conditional UPDATE that
+    // only one call can win, then writes how it ended. Writes aren't tried again, because the first try may have gone
+    // through, so each says in its WHERE when it applies, and returns whether this call matched the row: MySql.Data counts
+    // the rows a statement matched. Every time is the bot's own clock, which it passes in, never the server's.
     public class BotRequestData : DbBaseConnection, IBotRequestData
     {
         // The columns of a request, in the table's order, for the bot's reads and the dashboard's
         internal const string RequestColumns = @"id, request_key, kind, actor_id, actor_name, actor_role, guild_id, channel_id, argument, created_at,
-                                                 expires_at, signature, state, run_id, claimed_at, ended_at, result, result_number, dm_state";
+                                                 expires_at, signature, state, run_id, claimed_at, ended_at, result, result_number, dm_state, signed_with";
 
         internal const string SettingsColumns = @"posts_paused, pause_reason, pause_changed_at, pause_changed_by, pause_request_id, status_text,
                                                   status_changed_at, status_changed_by, status_request_id, updated_at";
@@ -58,34 +58,43 @@ namespace DataAccessLibrary.Requests
             return LoadFirstData<BotRequestRow?, dynamic>(sql, new { id });
         }
 
-        // Refused or expired, without taking it: only a request that still waits, so a claim is never undone. False when
-        // another call took or decided it first.
-        public async Task<bool> Decide(ulong id, ulong runId, string state, string result, DateTime now)
+        // Refused or expired, without taking it: only a request that still waits, so a claim is never undone. With the key
+        // that verified its signature, or null for a request refused before its signature passed. False when another call
+        // took or decided it first.
+        public async Task<bool> Decide(ulong id, ulong runId, string state, string result, DateTime now, string? signedWith)
         {
             if (state is not (RequestStates.Refused or RequestStates.Expired))
                 throw new ArgumentException($"A request is decided {RequestStates.Refused} or {RequestStates.Expired}, without being taken", nameof(state));
+
+            if (signedWith != null && !RequestSigners.IsKnown(signedWith))
+                throw new ArgumentException($"The key that verified a request is one of: {string.Join(", ", RequestSigners.All)}", nameof(signedWith));
 
             RequireResult(result);
             RequireUtc(now, nameof(now));
 
             string sql = $@"UPDATE {_names.Bot}.bot_commands
-                            SET state = @state, run_id = @runId, ended_at = @now, result = @result
+                            SET state = @state, run_id = @runId, ended_at = @now, result = @result, signed_with = @signedWith
                             WHERE id = @id AND state IS NULL";
 
-            return await SaveDataCount(sql, new { id, runId, state, result = Clip(result, ResultLimit), now }).ConfigureAwait(false) == 1;
+            return await SaveDataCount(sql, new { id, runId, state, result = Clip(result, ResultLimit), now, signedWith }).ConfigureAwait(false) == 1;
         }
 
         // Takes a request that waits and hasn't expired by the bot's clock. Exactly one call can match, so a request is acted
-        // on at most once, whatever else reads it. Called only once every check and limit has passed.
-        public async Task<bool> Claim(ulong id, ulong runId, DateTime now)
+        // on at most once, whatever else reads it. Called only once every check and limit has passed, its signature among
+        // them, so it names the key that verified it.
+        public async Task<bool> Claim(ulong id, ulong runId, DateTime now, string signedWith)
         {
+            if (!RequestSigners.IsKnown(signedWith))
+                throw new ArgumentException($"A request is taken only once its signature passed, so it names the key that verified it: one of {string.Join(", ", RequestSigners.All)}",
+                    nameof(signedWith));
+
             RequireUtc(now, nameof(now));
 
             string sql = $@"UPDATE {_names.Bot}.bot_commands
-                            SET state = @running, run_id = @runId, claimed_at = @now
+                            SET state = @running, run_id = @runId, claimed_at = @now, signed_with = @signedWith
                             WHERE id = @id AND state IS NULL AND expires_at > @now";
 
-            return await SaveDataCount(sql, new { id, runId, running = RequestStates.Running, now }).ConfigureAwait(false) == 1;
+            return await SaveDataCount(sql, new { id, runId, running = RequestStates.Running, now, signedWith }).ConfigureAwait(false) == 1;
         }
 
         // How a request this run took ended. It doesn't look at the state, so a later write of this run's wins, over its own

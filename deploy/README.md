@@ -527,7 +527,7 @@ Once `./setup-dashboard.sh` has run, nginx loads MinerBot's file for every site,
 | Owners, admins, Discord client ID or secret, Access on or off, a new AUD, a new certificate | `./setup-dashboard.sh`: give the new value, Enter or `keep` for the rest. It recreates the dashboard or reloads nginx only as needed. |
 | An admin or owner joins or leaves while Access is on | Their email in Cloudflare's Access policy (Zero Trust › Access › Applications › MinerBot admin), and their Discord ID with `./setup-dashboard.sh`. Both. |
 | The proxy key or the dashboard's database password is suspected leaked | `./setup-dashboard.sh --no-questions --rotate-proxy-key` (or `--rotate-db-password`) |
-| The request-signing key is suspected leaked, or `./status.sh --check` says the copies differ | `./setup-dashboard.sh --no-questions --rotate-request-key`, or without `--rotate-request-key` to make the copies agree. It writes `bot.env`, then `dashboard.env`, and recreates the dashboard, then the bot ("The bot's requests") |
+| The request-signing key is suspected leaked, or `./status.sh --check` says the copies differ | For a leak, first `./status.sh --check`, as "To rotate it" in "The bot's requests" says: a key the website holds too needs the website's cut-off instead. Otherwise `./setup-dashboard.sh --no-questions --rotate-request-key`, or without `--rotate-request-key` to make the copies agree. It writes `bot.env`, then `dashboard.env`, and recreates the dashboard, then the bot ("The bot's requests") |
 | A PR changed the nginx file (deploy.sh says so, once the dashboard of that commit runs) | `./setup-dashboard.sh --no-questions` (over SSH without a terminal, with the owner's go-ahead: `--no-questions --yes`) |
 | WHM's piped logging goes off or on | Nothing: cPanel's hook keeps `pipelog.conf` in step (see nginx below) |
 | The bot's token, webhook, Steam key or Steam user | `./fill-secrets.sh`, then `docker compose up -d --no-build --no-deps --force-recreate bot` |
@@ -573,24 +573,66 @@ each sign-in. `request.sh` sends one from the server too, for when the pages can
   requests until `./setup-dashboard.sh --no-questions` recreates it, as `./status.sh --check` and `request.sh` say too.
 - Setup stops before anything changes when `bot.env` is missing: "bot.env is missing, so the request key has nowhere to
   go. Nothing was changed."
-- Without a usable key each app runs as before, with requests off: the bot records `requests.off` once a run and
-  refuses every request, saying why; the dashboard starts with an empty key and sends nothing, and stops at its start
-  with a key that isn't 64 small hexadecimal digits, as its `check-settings` does, so a deploy refuses one before any
-  swap.
+- Without a usable key each app runs as before, with the dashboard's requests off: the bot refuses what the dashboard
+  and `request.sh` sign, and its log says why; only when it can't use the website's key either (below) does it record
+  `requests.off` once a run and refuse every request, saying why. The dashboard starts with an empty key and sends
+  nothing, and stops at its start with a key that isn't 64 small hexadecimal digits, as its `check-settings` does, so
+  a deploy refuses one before any swap.
 - `./status.sh` shows one line for the key, and `./status.sh --check` reports a key missing or malformed in either
   file, the two files apart, and a container on another key than its file holds, each line saying what to run. The
   keys are only compared, never printed.
-- To rotate it: `./setup-dashboard.sh --no-questions --rotate-request-key`, at a quiet hour. Setup recreates the
-  dashboard with the new key before the bot, so in the seconds between the two recreates the bot, still on the old key,
-  refuses what the dashboard signs with the new one: since PR 10, the message about a sign-in in those seconds, or a
-  request sent from a page. The bot can't tell another key from a forged row, so its refusal and its direct message
-  about a signature that didn't match, at most one an hour, name both causes. The Overview's banners show such a
-  refusal for a day, and the Sessions page a refused sign-in message. One at the time of a rotation is the rotation's;
-  at any other time, `./status.sh --check` says which. A bot restarted by a request keeps its container, so it never
-  picks up a changed `bot.env`: only setup's recreate, or a deploy that swaps the bot, does.
-- `fill-secrets.sh`, `move-database.sh` and the bootstrap leave `REQUEST_SIGNING_KEY` as it is and never print it:
-  they change other lines of `bot.env` with `write_env`, which keeps every other line, or only read it. The backup
-  never reads `bot.env`.
+- To rotate it after a leak, first run `./status.sh --check`. If it says `SITE_REQUEST_SIGNING_KEY` is the same key as
+  `REQUEST_SIGNING_KEY`, or the owner's direct messages say the server's key "is the site's key too", the website holds
+  the leaked key as well, and the rotation alone would leave it valid as the website's, with nothing left for `--check`
+  to report: use the website's cut-off below instead, which rotates this key too. Otherwise, and for any other rotation:
+  `./setup-dashboard.sh --no-questions --rotate-request-key`, at a quiet hour. Setup recreates the dashboard with the
+  new key before the bot, so in the seconds between the two recreates the bot, still on the old key, refuses what the
+  dashboard signs with the new one: since PR 10, the message about a sign-in in those seconds, or a request sent from a
+  page. The bot can't tell another key from a forged row, so its refusal and its direct message about a signature that
+  didn't match, at most one an hour, name both causes. The Overview's banners show such a refusal for a day, and the
+  Sessions page a refused sign-in message. One at the time of a rotation is the rotation's; at any other time,
+  `./status.sh --check` says which. A bot restarted by a request keeps its container, so it never picks up a changed
+  `bot.env`: only setup's recreate, or a deploy that swaps the bot, does.
+- **The website's key.** A second key, `SITE_REQUEST_SIGNING_KEY` in `bot.env`, for the requests the website's bot
+  pages send (port M2), so the website can be cut off alone. Empty, the default, turns the website's requests off; one
+  in another form is one warning in the bot's log, which never quotes it, and the bot goes on with the server's key. The
+  bot takes a request signed with either key it holds, checking it against each, and writes which one verified it in
+  `bot_commands.signed_with`, `server` or `site` (migration 0006), with its verdict: taken, refused once the signature
+  passed, or expired. Only the bot's own login writes that column; the dashboard's can read it. The owner's direct
+  messages name it: "..., signed with the site's key", or "..., signed with the server's key (the dashboard or
+  request.sh)", or, while the bot runs with one key as both, which can't tell the writers apart, "..., signed with the
+  server's key, which is the site's key too (the dashboard, request.sh or the website)": after a leak of that key, both
+  its copies must go, as the next note's cut-off does. `requests.off` comes only when neither key can be used.
+- Nothing writes the website's key yet: the website's link script (port M3) will make it, and write it here and in the
+  website's own copy. To cut the website off, first run `./status.sh --check`. If it says `SITE_REQUEST_SIGNING_KEY` is
+  the same key as `REQUEST_SIGNING_KEY`, or the owner's direct messages have said the server's key "is the site's key
+  too" (they say it from the keys the bot ran with, so they still show it after the line has changed), the website's
+  key may be the server's as well, and emptying the line alone would leave it valid, so also run
+  `./setup-dashboard.sh --no-questions --rotate-request-key`, which gives the dashboard and `request.sh` a key of their
+  own. Then empty its line in `bot.env` (keep `SITE_REQUEST_SIGNING_KEY=`) and recreate the bot, about 30 seconds
+  offline: `docker compose up -d --no-build --no-deps --force-recreate bot`. The dashboard and `request.sh` keep
+  working. Compose gives the bot every line of `bot.env`, so the key needs nothing else. Check: `./status.sh` says
+  "Site request key: none in bot.env, so the bot takes no requests from the website", and `./status.sh --check` has no
+  line about either request-signing key. Anything else means the cut-off didn't take: look at every line of `bot.env`
+  that names `SITE_REQUEST_SIGNING_KEY`, since Compose gives the bot the last one it reads.
+- `./status.sh` shows a line for the website's key too, and `./status.sh --check` reports one in another form, one
+  that's the same key as `REQUEST_SIGNING_KEY`, which can't tell the writers apart or cut one off, and a bot that runs
+  with another one than `bot.env` holds, whether or not `dashboard.env` exists. A line that breaks the safe-character
+  rule, as a space or a carriage return at its end does, is reported too, with what the bot's container holds, compared,
+  never printed: Compose reads such a line its own way, trimming a space or a carriage return at its end and a note
+  after a space, but keeping a space inside quotes, so the bot may hold a key from it all the same, none, or an old one
+  when it wasn't recreated. The line says to write the key again as 64 small hexadecimal digits with nothing around
+  them, or empty it, then recreate the bot, and when the bot holds it as both keys, to rotate the server's key first, as
+  the cut-off above does. A line Compose reads as the key that doesn't start with `SITE_REQUEST_SIGNING_KEY=`, as an
+  indented one, one after `export`, or one with a space or a colon after the name doesn't, is reported the same way:
+  status.sh reads only that start, and Compose takes the last line it reads for a name, so such a line may give the bot
+  a key whatever the line status.sh reads says. A space outside ASCII, such as a no-break space, counts as a space in
+  such a line. Both lines for equal keys, the one for a line status.sh can read and the one for a line it can't, add
+  that after a leak the website's line must be emptied, as the cut-off above does, rather than written again with that
+  key. `request.sh` signs with the server's key, so it never looks at the website's.
+- `fill-secrets.sh`, `move-database.sh` and the bootstrap leave `REQUEST_SIGNING_KEY` and `SITE_REQUEST_SIGNING_KEY` as
+  they are and never print them: they change other lines of `bot.env` with `write_env`, which keeps every other line,
+  or only read it. The backup never reads `bot.env`.
 
 ### PR 9's first deploy
 
@@ -968,6 +1010,32 @@ mariadb <BOT_DB from server.conf> -e "UPDATE guild_settings SET armor_on = 1, ve
 ```
 
 That dashboard's Sessions page notes the rights it doesn't use and the newer migration, which do no harm.
+
+### Port M2's deploy
+
+Port M2 readies the bot for the website's requests: the website's own key, the record of which key verified each
+request, and the bot's words about requests made true of the website too, such as "asked for on MinerBot's staff
+pages" and "Staff access: ... was let into MinerBot's staff pages". The dashboard's banner of refused requests reads a
+row in another form in the bot's old words and its new ones.
+
+1. `./deploy.sh <commit>`, with the owner's go-ahead, at a quiet hour: both apps together, since the bot's words and the
+   dashboard's banner change together. It takes the pre-deploy dump, runs migration 0006 (`signed_with` on
+   `bot_commands`) with the bot's login, applies the dashboard's rights, which haven't changed (its INSERT still names
+   the eleven columns), and swaps the dashboard and the bot: about 30 seconds offline. `bot.env` needs no new line.
+2. The live check: on Controls, Clear the caches ends Done, and its row reads `server`:
+   `mariadb <BOT_DB from server.conf> -e "SELECT id, state, signed_with FROM bot_commands ORDER BY id DESC LIMIT 1"`.
+   `./status.sh --check` is clean, and `./status.sh` says "Site request key: none in bot.env, so the bot takes no
+   requests from the website". The Sessions page's structure check says "migrations 1 to 6", and the next sign-in's
+   direct message begins "Staff access:" and names the server's key.
+3. To back out: `./rollback.sh bot` and `./rollback.sh dashboard`. Nothing stops while only the dashboard and
+   `request.sh` sign. Migration 0006 stays, which the older bot ignores, and so does any `SITE_REQUEST_SIGNING_KEY`
+   line, which it doesn't read. Once the website signs requests, the older bot doesn't know its key, so it refuses each
+   one as a signature that didn't match, telling the owner at most once an hour, and the dashboard and `request.sh`
+   keep working. Check: `./status.sh` shows the previous commit, and Clear the caches ends Done. The bot may go back
+   alone, since this dashboard reads both bots' words, but put the dashboard back only with the bot: a dashboard from
+   before M2 doesn't know this bot's words for a row in another form ("the form MinerBot's staff pages write"), so its
+   banner of refused requests would call such a row one it signed, refused while the two apps run different versions,
+   rather than one something else wrote, though the owner's direct message about it still says that.
 
 ### What to know
 
@@ -1425,7 +1493,7 @@ CI's required "Build and test" job runs, after the .NET tests:
 | `bash deploy/tests/nginx-test.sh` | 26 checks of the nginx file in `nginx:1.31.8-alpine`, next to a cPanel-like configuration, with a stand-in dashboard on the socket: headers, the Cloudflare-only rule, body caps, timeouts, logs, the 503 page, `pipelog.conf`, and that nothing reaches 127.0.0.1:5080 |
 | `bash deploy/tests/nginx-procedure-test.sh` | 23 checks of the real `nginx_change`, `nginx_remove`, `nginx_undo_cut_off`, `nginx_look`, the reload's proof and cPanel's pipelog hook against a real nginx 1.31.8, cut-off runs, an undo after WHM's piped logging changed, and reloads nginx doesn't take included |
 | `bash deploy/tests/rights-test.sh` | 22 checks of the real `apply_rights` against MariaDB 11.4: the rights, the grant options, the copy setup applies, the refusal of triggers, events and routines, `move-database.sh`'s steps (the bot's login, the copy and its comparison, and the rights on the new database), and the request table's columns the dashboard can't write |
-| `bash deploy/tests/scripts-test.sh` | 79 cases of the deploy, rollback, setup, bootstrap, move-database, fill-secrets, backup, status and request logic in `almalinux:9`, the server's bash and coreutils, with stand-ins for Docker, MariaDB, nginx, systemd and the rest |
+| `bash deploy/tests/scripts-test.sh` | 80 cases of the deploy, rollback, setup, bootstrap, move-database, fill-secrets, backup, status and request logic in `almalinux:9`, the server's bash and coreutils, with stand-ins for Docker, MariaDB, nginx, systemd and the rest |
 | `bash deploy/tests/image-files-test.sh` | 5 checks of both images, built from files only root can read, as `deploy.sh`'s checkout under umask 077 left them: their user, 1654, can read every file in `/app`, and owns and can change nothing there but its volume's folder |
 
 The job has 125 minutes, and each of the five test steps a limit above its script's own: 15 minutes for
@@ -1443,7 +1511,7 @@ The job has 125 minutes, and each of the five test steps a limit above its scrip
 | 70-73 | `request.sh`: settings and the text by name only, the history line and each exit code; each refusal, and an image from before the request command; the wait after a restart while it holds the lock; the lock another run holds |
 | 90-92 | a reload nginx doesn't take, `pipelog.conf` following WHM's piped logging, and triggers, events or routines in MinerBot's database |
 | 17, 42 | `backup.sh` |
-| 18, 43, 45-47 | `status.sh`, the public path, `pipelog.conf`, cPanel's hook, MinerBot's database and the request-signing key included |
+| 18, 43, 45-48 | `status.sh`, the public path, `pipelog.conf`, cPanel's hook, MinerBot's database, the request-signing key and the website's key included |
 | 22, 44 | `fill-secrets.sh` |
 | 23, 40, 41 | `bootstrap.sh` |
 | 19, 20 | across every case: no secret in any output, and the static rules; these two run last |

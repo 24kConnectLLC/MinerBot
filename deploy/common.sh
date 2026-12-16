@@ -604,6 +604,66 @@ request_key_problems() {
     fi
 }
 
+# What's wrong with the website's request-signing key, bot.env's SITE_REQUEST_SIGNING_KEY, which the bot checks the
+# website's requests with: one line for each problem, saying what to run, or nothing when it's empty, which turns the
+# website's requests off, or when it's 64 hexadecimal digits in small letters unlike bot.env's REQUEST_SIGNING_KEY, and
+# the bot's container, if there is one, runs with it. A key held twice can't tell the website's requests from the
+# dashboard's and request.sh's, or be cut off alone. Apart from request_key_problems, so request.sh, which signs with
+# the server's key, never stops for the website's. The keys are only compared, never printed. A value that breaks the
+# safe-character rule, such as one with a space or a carriage return at its end, or a # after a space, can't be read
+# here, but it isn't none either. Compose reads it its own way: it trims an unquoted value's ends and cuts it at " #",
+# but keeps a space inside quotes. So the bot may hold the key itself, no usable key, or an old one when it wasn't
+# recreated, and that line says what it holds, from the bot's container as Compose made it, compared with the
+# container's own REQUEST_SIGNING_KEY. There's no value of bot.env's to compare the container's with. The same goes for
+# a line Compose reads as the key that env_value, which matches SITE_REQUEST_SIGNING_KEY= at the start of a line alone,
+# can't see: an indented one, one after export, or one with a space or a colon after the name. Compose takes the last
+# line it reads for a name, so such a line may give the bot its key whatever a line env_value reads says. Compose also
+# takes a space outside ASCII for a space there, such as a no-break space pasted from a web page.
+site_key_problems() {
+    local key='^[0-9a-f]{64}$' site server running holds first='' readable=yes line
+    local shape='^[[:space:]]*(export[[:space:]]+)?SITE_REQUEST_SIGNING_KEY[[:space:]]*[:=]'
+    local why="bot.env's SITE_REQUEST_SIGNING_KEY breaks the safe-character rule, as a space or a carriage return at its end does"
+    local rewrite="Write it again as 64 hexadecimal digits in small letters with nothing around them, or empty it, which turns the website's requests off, then recreate the bot: docker compose up -d --no-build --no-deps --force-recreate bot."
+    site=$(env_value "$home/bot.env" SITE_REQUEST_SIGNING_KEY 2> /dev/null) || readable=no
+    server=$(env_value "$home/bot.env" REQUEST_SIGNING_KEY 2> /dev/null) || server=
+    # The lines are read with each byte outside printable ASCII made a space, since [[:space:]] doesn't match a space
+    # outside ASCII, which Compose skips. An exact line stays exact: it starts with SITE_REQUEST_SIGNING_KEY= either way.
+    if [ -f "$home/bot.env" ]; then
+        while IFS= read -r -t 5 line || [ -n "$line" ]; do
+            if [[ $line =~ $shape ]] && [[ $line != SITE_REQUEST_SIGNING_KEY=* ]]; then
+                readable=no
+                why="bot.env has a SITE_REQUEST_SIGNING_KEY line that doesn't start with SITE_REQUEST_SIGNING_KEY=, as an indented one, one after export, or one with a space or a colon after the name doesn't"
+                rewrite="Write it again on one line of its own that starts with SITE_REQUEST_SIGNING_KEY=, as 64 hexadecimal digits in small letters with nothing around them, or empty it there, which turns the website's requests off, and delete every other line for it, then recreate the bot: docker compose up -d --no-build --no-deps --force-recreate bot."
+            fi
+        done < <(LC_ALL=C tr -c ' -~\n' ' ' < "$home/bot.env")
+    fi
+    if [ "$readable" = no ]; then
+        if ! running=$(container_env_value "$bot_container" SITE_REQUEST_SIGNING_KEY); then
+            holds="Docker shows no bot container to say what Compose gave the bot from it"
+        elif ! [[ $running =~ $key ]]; then
+            holds="the bot runs without a usable site key, so it refuses every request the website signs"
+        elif [ "$running" = "$(container_env_value "$bot_container" REQUEST_SIGNING_KEY)" ]; then
+            holds="the bot runs with a site key that's the same key as its REQUEST_SIGNING_KEY, so it can't tell the website's requests from the dashboard's and request.sh's, and neither can be cut off alone"
+            # Emptying the line alone would leave that key the server's, which the website's requests still pass with, so
+            # the server's key is rotated first, as for a line that can be read. The rotation leaves this line as it is, so
+            # after a leak, as for a line that can be read, the line is emptied: written again, the key stays the website's.
+            first=" First run ./setup-dashboard.sh --no-questions --rotate-request-key, which gives the dashboard and request.sh a key of their own and recreates both apps. If that key may have leaked, empty the line rather than write the key again, as README.txt's entry for the website's key says: the rotation alone leaves it valid as the website's."
+        else
+            holds="the bot runs with a site key of 64 hexadecimal digits in small letters, so it takes the requests the website signs with that key"
+        fi
+        echo "$why, so status.sh can't read it, while Compose reads it its own way: $holds.$first $rewrite"
+    elif [ -n "$site" ] && ! [[ $site =~ $key ]]; then
+        echo "bot.env's SITE_REQUEST_SIGNING_KEY isn't 64 hexadecimal digits in small letters, so the bot refuses every request the website signs. Give it the website's key, or empty it, which turns the website's requests off, then recreate the bot: docker compose up -d --no-build --no-deps --force-recreate bot."
+    elif [ -n "$site" ] && [ "$site" = "$server" ]; then
+        # The rotation leaves this line as it is, so after a leak it alone would leave the key valid as the website's, with
+        # nothing left here to say so
+        echo "bot.env's SITE_REQUEST_SIGNING_KEY is the same key as its REQUEST_SIGNING_KEY, so the bot can't tell the website's requests from the dashboard's and request.sh's, and neither can be cut off alone. Run ./setup-dashboard.sh --no-questions --rotate-request-key, which gives the dashboard and request.sh a key of their own and recreates both apps. If that key may have leaked, then also empty this line and recreate the bot, as README.txt's entry for the website's key says: the rotation alone leaves it valid as the website's."
+    fi
+    if [ "$readable" = yes ] && running=$(container_env_value "$bot_container" SITE_REQUEST_SIGNING_KEY) && [ "$running" != "$site" ]; then
+        echo "The bot runs with another SITE_REQUEST_SIGNING_KEY than bot.env holds, so it judges the website's requests by a key bot.env no longer holds. Recreate it: docker compose up -d --no-build --no-deps --force-recreate bot."
+    fi
+}
+
 # The home page's HTTP status through the dashboard's socket, asked as nginx asks for it: the public name, https, and the
 # proxy key, which goes in on curl's standard input, so it's never in a command line. 000 when nothing answered. The page
 # needs no database, but it renders the layout, which reads the stylesheet, so a dashboard that can't render its pages,

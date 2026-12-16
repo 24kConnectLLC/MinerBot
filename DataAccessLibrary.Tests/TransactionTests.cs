@@ -326,11 +326,11 @@ namespace DataAccessLibrary.Tests
             Assert.NotNull(await requests.GetRequest(requestId));
             Assert.NotNull(await queue.GetRequest(requestId));
             Assert.Equal(requestId, (await queue.GetRequestByKey(refresh.RequestKey))?.id);
-            Assert.True(await requests.Claim(requestId, 1, Noon.AddSeconds(1)));
+            Assert.True(await requests.Claim(requestId, 1, Noon.AddSeconds(1), RequestSigners.Server));
             Assert.Equal(1, (await requests.CountClaims([RequestKinds.GuildRefresh], Noon, 1)).count);
             Assert.True(await requests.Finish(requestId, 1, RequestStates.Done, "Done", null, Noon.AddSeconds(2)));
             Assert.True(await requests.SetDm(requestId, RequestDmStates.Sent));
-            Assert.False(await requests.Decide(requestId, 1, RequestStates.Refused, "Refused", Noon.AddSeconds(3)));
+            Assert.False(await requests.Decide(requestId, 1, RequestStates.Refused, "Refused", Noon.AddSeconds(3), null));
             Assert.Empty(await requests.SweepOtherRuns(2, Noon.AddSeconds(3), "Unknown", Noon.AddSeconds(3)));
             Assert.Empty(await requests.ListUntoldRestarts(2, Noon));
             await requests.SavePause(true, "Testing", Noon, 1, requestId, Noon);

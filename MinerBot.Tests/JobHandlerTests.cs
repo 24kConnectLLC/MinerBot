@@ -428,7 +428,8 @@ namespace MinerBot.Tests
             Assert.Equal(RunNowState.Ok, (await gated.RunNowAsync(job, 3, WaitLimit, stop)).State);
         }
 
-        // A scheduled run that comes due during a requested run is skipped, and says why
+        // A scheduled run that comes due during a requested run is skipped, and says why in words true of whichever app asked:
+        // the dashboard, the website or request.sh
         [Fact]
         public async Task AScheduledRunDuringARequestedRunIsSkipped()
         {
@@ -441,9 +442,10 @@ namespace MinerBot.Tests
                 await RunPassAsync(jobs, recorded);
 
                 var skipped = Assert.Single(recorder.PeekJobRuns(10));
-                Assert.Equal((JobResult.Skipped, (string?)"the run asked for from the dashboard still runs"), (skipped.result, skipped.detail));
+                Assert.Equal((JobResult.Skipped, (string?)"the run a request asked for still runs"), (skipped.result, skipped.detail));
                 Assert.Equal(1, record.StartsOf(nameof(TestJobs.WaitsForRelease)));
-                Assert.True(logger.Logged(LogLevel.Warning, "TestJobs.WaitsForRelease is still running from a run asked for from the dashboard, so this run is skipped"));
+                Assert.True(logger.Logged(LogLevel.Warning, "TestJobs.WaitsForRelease is still running from a run a request asked for, so this run is skipped"));
+                Assert.True(logger.Logged(LogLevel.Information, "Running Job TestJobs.WaitsForRelease now, as request 42 asked"));
             }
             finally
             {

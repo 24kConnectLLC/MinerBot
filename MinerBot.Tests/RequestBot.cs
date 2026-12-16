@@ -27,17 +27,21 @@ namespace MinerBot.Tests
         }
     }
 
-    // The dashboard's requests as it signs them, with a key made up for the tests
+    // The requests as the dashboard signs them, with the server's key, or as the website signs them, with the site's, each
+    // key made up for the tests
     internal static class SignedRequests
     {
         public static readonly byte[] Key = Enumerable.Range(0, 32).Select(i => (byte)i).ToArray();
         public static readonly string KeyText = Convert.ToHexStringLower(Key);
 
+        public static readonly byte[] SiteKey = Enumerable.Range(64, 32).Select(i => (byte)i).ToArray();
+        public static readonly string SiteKeyText = Convert.ToHexStringLower(SiteKey);
+
         public const ulong OwnerId = 123456789012345678;
 
         public static BotRequestRow Signed(string kind, DateTime now, string role = RequestRoles.Owner, ulong? guildId = null, ulong? channelId = null, string? argument = null,
-            string name = "Owner", ulong actorId = OwnerId) =>
-            Row(RequestFields.New(RequestFields.NewKey(), RequestKinds.Find(kind)!, actorId, name, role, guildId, channelId, argument, now));
+            string name = "Owner", ulong actorId = OwnerId, byte[]? key = null) =>
+            Row(RequestFields.New(RequestFields.NewKey(), RequestKinds.Find(kind)!, actorId, name, role, guildId, channelId, argument, now), key);
 
         public static BotRequestRow Row(RequestFields fields, byte[]? key = null) => new()
         {
@@ -89,11 +93,11 @@ namespace MinerBot.Tests
             Jobs = new JobHandler(new RecordingLogger<JobHandler>(), discord.Services);
         }
 
-        // With MinerBot's database and the key unless a test leaves them out, and jobs found, unless a test wants them not
-        // to be yet. Discord is FakeDiscord's own state, unless the test takes it over. A database given is another
-        // process's, such as the bot's before a restart of its container.
+        // With MinerBot's database and the server's key unless a test leaves them out, the site's key only when a test gives
+        // it, and jobs found, unless a test wants them not to be yet. Discord is FakeDiscord's own state, unless the test takes
+        // it over. A database given is another process's, such as the bot's before a restart of its container.
         public static async Task<RequestBot> StartAsync(string? key = null, bool useKey = true, bool connection = true, bool jobs = true, bool fakeStatus = false,
-            FakeRequestData? data = null)
+            FakeRequestData? data = null, string? siteKey = null)
         {
             var discord = await FakeDiscord.StartAsync();
             var bot = new RequestBot(discord, fakeStatus ? new FakeDiscordStatus { Reading = FakeDiscordStatus.Up } : null, data);
@@ -103,6 +107,9 @@ namespace MinerBot.Tests
 
             if (useKey)
                 discord.Settings[RequestWorker.KeySetting] = key ?? SignedRequests.KeyText;
+
+            if (siteKey != null)
+                discord.Settings[RequestWorker.SiteKeySetting] = siteKey;
 
             if (jobs)
                 await bot.Jobs.StartAsync(new CancellationToken(canceled: true));
@@ -142,10 +149,10 @@ namespace MinerBot.Tests
 
         public void Move(TimeSpan time) => Discord.Clock.UtcNow += time;
 
-        // A request signed now, added to the table
+        // A request signed now, with the server's key unless another is given, added to the table
         public ulong Add(string kind, string role = RequestRoles.Owner, ulong? guildId = null, ulong? channelId = null, string? argument = null, string name = "Owner",
-            ulong actorId = SignedRequests.OwnerId) =>
-            Data.Add(SignedRequests.Signed(kind, Clock, role, guildId, channelId, argument, name, actorId));
+            ulong actorId = SignedRequests.OwnerId, byte[]? key = null) =>
+            Data.Add(SignedRequests.Signed(kind, Clock, role, guildId, channelId, argument, name, actorId, key));
 
         public Task TickAsync() => Worker.TickAsync(TestContext.Current.CancellationToken);
 

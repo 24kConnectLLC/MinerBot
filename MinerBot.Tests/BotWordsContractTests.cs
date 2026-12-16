@@ -75,13 +75,19 @@ namespace MinerBot.Tests
             Assert.True(RoutineReconnect.Is(ContractFile.Word(bot["routine_reconnect"]!["kind"]), ContractFile.Word(bot["routine_reconnect"]!["detail"])));
         }
 
+        // The words for a row in another form of the bots before port M2, which named the dashboard: a rollback can bring one
+        // back, and the events they wrote stay in banner 4's day. Listed here, so the file's list can't lose them, or gain a
+        // phrase no bot writes.
+        static readonly string[] EarlierBotsUnsigned = ["the form the dashboard writes"];
+
         // Each reason the bot refuses a request for, in the words its event gives one request and a minute's count of them.
-        // A row in another form and a signature that didn't match are the two the bot can't tell were signed with its key,
-        // which it tells the owner about: the words banner 4 looks for are in theirs, and in no other reason's.
+        // A row in another form and a signature that didn't match are the two the bot can't tell were signed with a key it
+        // holds, which it tells the owner about: the words banner 4 looks for are in theirs, and in no other reason's. The
+        // file's list of those words, on the bot's side, is today's and the earlier bots', and nothing else.
         [Fact]
         public void RefusalPhrasesAreTheBotsOwn()
         {
-            var unsignedWords = ContractFile.Load("bot-words-v1.json")["dashboard"]!["unsigned_reasons_hex"]!.AsArray().Select(ContractFile.Text).ToList();
+            var unsignedWords = Bot["unsigned_reasons_hex"]!.AsArray().Select(ContractFile.Text).ToList();
             var reasons = Enum.GetValues<Rejection>().OrderBy(Reason, StringComparer.Ordinal).ToList();
 
             ContractFile.Check(ContractFile.Differences("rejections", Bot["rejections"], ContractFile.Array(reasons.Select(reason => (JsonNode)new JsonObject
@@ -96,6 +102,14 @@ namespace MinerBot.Tests
             Assert.All(reasons, reason => Assert.All(new[] { One(reason), Many(reason) }, words =>
                 Assert.True(unsignedWords.Exists(unsigned => words.Contains(unsigned!, StringComparison.Ordinal)) == (reason is Rejection.Form or Rejection.Signature),
                     $"Banner 4 reads the bot's words for {reason}, \"{words}\", the wrong way")));
+
+            // Sorted, as the bot's lists are, and each phrase either today's or an earlier bot's, never both
+            Assert.Equal(unsignedWords.Distinct().Order(StringComparer.Ordinal), unsignedWords);
+            var today = new[] { Rejection.Form, Rejection.Signature }.SelectMany(reason => new[] { One(reason), Many(reason) }).ToList();
+            Assert.All(unsignedWords, unsigned => Assert.True(
+                today.Exists(words => words.Contains(unsigned!, StringComparison.Ordinal)) != EarlierBotsUnsigned.Contains(unsigned!),
+                $"The file's list holds \"{unsigned}\", which is neither the bot's words today nor an earlier bot's listed here"));
+            Assert.All(EarlierBotsUnsigned, earlier => Assert.Contains(earlier, unsignedWords));
         }
 
         // The numbers and words the pages state about the bot: how long after a start it takes a restart, how long a new

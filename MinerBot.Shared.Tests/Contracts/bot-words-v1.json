@@ -34,8 +34,8 @@
     "routine_reconnect": "the event that is Discord asking the bot to reconnect, its op 7: this kind with exactly this detail, letter case included",
     "schedule_hex": "the job's schedule in words, from its cron",
     "target": "audit_log.target_type, or null for any",
-    "unsigned": "true when the bot couldn't tell the request was signed with its key: a row in another form, or a signature that didn't match",
-    "unsigned_reasons_hex": "words that a request.rejected event's detail holds only for a request that wasn't signed with the bot's key. Banner 4 tells the two kinds of refusal apart by them, so it keeps the words of every bot it may run beside",
+    "unsigned": "true when the bot couldn't tell the request was signed with a key it holds: a row in another form, or a signature that didn't match",
+    "unsigned_reasons_hex": "words that a request.rejected event's detail holds only for a request that wasn't signed with a key the bot holds, which banner 4 tells the two kinds of refusal apart by. Under bot, today's bot's and the earlier bots', whose events a rollback can bring back and which stay in the banner's day: a row in another form is in the words of the bots before port M2, which named the dashboard, and in today's. Under dashboard, the same words, in the banner's own order",
     "version": "1. A change a reader can't follow takes a new file, such as -v2",
     "word": "audit_log.action, or audit_log.target_type"
   },
@@ -80,13 +80,14 @@
     "job_results": ["cut_off", "failed", "ok", "skipped"],
     "rejections": [
       {"reason": "details", "unsigned": false, "one_hex": "6974732064657461696c7320646f6e27742066697420697473206b696e64", "many_hex": "74686569722064657461696c7320646f6e277420666974207468656972206b696e64"},
-      {"reason": "form", "unsigned": true, "one_hex": "69742069736e277420696e2074686520666f726d207468652064617368626f61726420777269746573", "many_hex": "74686579206172656e277420696e2074686520666f726d207468652064617368626f61726420777269746573"},
+      {"reason": "form", "unsigned": true, "one_hex": "69742069736e277420696e2074686520666f726d204d696e6572426f742773207374616666207061676573207772697465", "many_hex": "74686579206172656e277420696e2074686520666f726d204d696e6572426f742773207374616666207061676573207772697465"},
       {"reason": "future", "unsigned": false, "one_hex": "697420776173206d616465206c61746572207468616e2074686520626f74277320636c6f636b2073617973206974206973206e6f77", "many_hex": "746865792077657265206d616465206c61746572207468616e2074686520626f74277320636c6f636b2073617973206974206973206e6f77"},
       {"reason": "kind", "unsigned": false, "one_hex": "697473206b696e642069736e2774206f6e2074686520626f742773206c697374", "many_hex": "7468656972206b696e642069736e2774206f6e2074686520626f742773206c697374"},
       {"reason": "role", "unsigned": false, "one_hex": "69747320726f6c65206d6179206e6f742061736b20666f7220697473206b696e64", "many_hex": "746865697220726f6c65206d6179206e6f742061736b20666f72207468656972206b696e64"},
       {"reason": "signature", "unsigned": true, "one_hex": "697473207369676e6174757265206469646e2774206d61746368", "many_hex": "7468656972207369676e6174757265206469646e2774206d61746368"},
       {"reason": "too_long", "unsigned": false, "one_hex": "697420776173206d61646520746f206c617374206c6f6e676572207468616e20697473206b696e64206d6179", "many_hex": "746865792077657265206d61646520746f206c617374206c6f6e676572207468616e207468656972206b696e64206d6179"}
-    ]
+    ],
+    "unsigned_reasons_hex": ["7369676e6174757265206469646e2774206d61746368", "74686520666f726d204d696e6572426f742773207374616666207061676573207772697465", "74686520666f726d207468652064617368626f61726420777269746573"]
   },
   "dashboard": {
     "events": [
@@ -139,7 +140,7 @@
       {"result": "cut_off", "label_hex": "437574206f6666"},
       {"result": "skipped", "label_hex": "536b6970706564"}
     ],
-    "unsigned_reasons_hex": ["74686520666f726d207468652064617368626f61726420777269746573", "7369676e6174757265206469646e2774206d61746368"],
+    "unsigned_reasons_hex": ["74686520666f726d207468652064617368626f61726420777269746573", "74686520666f726d204d696e6572426f742773207374616666207061676573207772697465", "7369676e6174757265206469646e2774206d61746368"],
     "audit_actions": [
       {"word": "auth.signin", "label_hex": "5369676e656420696e"},
       {"word": "auth.signout", "label_hex": "5369676e6564206f7574"},
