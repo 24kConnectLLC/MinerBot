@@ -2,5 +2,7 @@
 *.sh text eol=lf
 deploy/** text eol=lf
 
-# The contract files the website copies keep LF too, so each has one SHA-256 in every checkout
+# The contract files the website copies keep LF too, so each has one SHA-256 in every checkout, and so do the migrations
+# it copies, whose SHA-256 is then their checksum in schema_version (MigrationScript.Checksum)
 MinerBot.Shared.Tests/Contracts/*.json text eol=lf
+DataAccessLibrary/Migrations/*.sql text eol=lf

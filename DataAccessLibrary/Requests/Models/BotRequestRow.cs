@@ -8,7 +8,7 @@ namespace DataAccessLibrary.Requests.Models
     {
         public ulong id { get; set; }
 
-        // What the dashboard wrote and signed
+        // What the writer wrote and signed: the dashboard, request.sh or the website
         public string request_key { get; set; } = "";
         public string kind { get; set; } = "";
         public ulong actor_id { get; set; }
@@ -31,6 +31,10 @@ namespace DataAccessLibrary.Requests.Models
 
         // One of RequestDmStates' words, for the kinds after which the bot tells the owner
         public string? dm_state { get; set; }
+
+        // One of RequestSigners' words: the key that verified the signature, which the bot writes with its verdict. Null
+        // until then, for a request refused before its signature passed, and for one an older bot decided.
+        public string? signed_with { get; set; }
 
         // What the signature covers, as the row holds it, which is what the bot verifies
         public RequestFields Fields() => new(request_key, kind, actor_id, actor_name, actor_role, guild_id, channel_id, argument, created_at, expires_at);

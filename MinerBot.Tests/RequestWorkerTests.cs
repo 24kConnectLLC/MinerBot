@@ -57,7 +57,7 @@ namespace MinerBot.Tests
 
             Assert.Empty(bot.Data.Calls);
             Assert.False(bot.Pause.Read().Paused);
-            Assert.True(bot.Logger.Logged(LogLevel.Information, "ConnectionStrings:BotConnection isn't set, so the bot takes no requests from the dashboard, and its posts are never paused"));
+            Assert.True(bot.Logger.Logged(LogLevel.Information, "ConnectionStrings:BotConnection isn't set, so the bot takes no requests, and its posts are never paused"));
         }
 
         [Fact]
@@ -71,10 +71,11 @@ namespace MinerBot.Tests
             await bot.TickAsync();
             await bot.TickAsync();
 
-            const string noKey = "The bot has no usable request-signing key, so it takes no requests. Run ./setup-dashboard.sh --no-questions on the server.";
+            const string noKey = "The bot has no usable request-signing key, so it takes no requests. ./status.sh --check on the server says why.";
             Assert.Equal((RequestStates.Refused, noKey), Outcome(bot, first));
             Assert.Equal((RequestStates.Refused, noKey), Outcome(bot, second));
-            Assert.Equal([(BotEvents.RequestsOff, (string?)"the request-signing key isn't set, so the bot acts on no request from the dashboard")], bot.Events(BotEvents.RequestsOff));
+            Assert.Equal([(BotEvents.RequestsOff, (string?)"neither request-signing key is usable (the server's isn't set, and the site's isn't set), so the bot acts on no request")],
+                bot.Events(BotEvents.RequestsOff));
             Assert.Single(bot.Logger.Entries, entry => entry.Level == LogLevel.Warning && entry.Message.Contains("REQUEST_SIGNING_KEY isn't set"));
 
             // The pause is read all the same, so it holds if the key is taken away later
@@ -93,11 +94,441 @@ namespace MinerBot.Tests
             await bot.TickAsync();
 
             // bot.env holds a key, so the row doesn't say there's none
-            Assert.Equal((RequestStates.Refused, (string?)"The bot has no usable request-signing key, so it takes no requests. Run ./setup-dashboard.sh --no-questions on the server."),
+            Assert.Equal((RequestStates.Refused, (string?)"The bot has no usable request-signing key, so it takes no requests. ./status.sh --check on the server says why."),
                 Outcome(bot, id));
-            Assert.Equal("the request-signing key isn't 64 hexadecimal digits in small letters, so the bot acts on no request from the dashboard",
+            Assert.Equal("neither request-signing key is usable (the server's isn't 64 hexadecimal digits in small letters, and the site's isn't set), so the bot acts on no request",
                 Assert.Single(bot.Events(BotEvents.RequestsOff)).Detail);
             Assert.DoesNotContain(bot.Logger.Entries, entry => entry.Message.Contains(key, StringComparison.OrdinalIgnoreCase));
+        }
+
+        // The two keys: the server's, which the dashboard and request.sh sign with, and the site's, which the website signs
+        // with. Each is a setting of its own in bot.env.
+
+        // Each key verifies the rows signed with it, and the bot acts on both, with nothing in its log about either key
+        [Fact]
+        public async Task EitherKeyVerifiesARow()
+        {
+            await using var bot = await RequestBot.StartAsync(siteKey: SignedRequests.SiteKeyText);
+            var byServer = bot.Add(RequestKinds.CachesClear);
+            var bySite = bot.Add(RequestKinds.CachesClear, key: SignedRequests.SiteKey);
+
+            await bot.TickAsync();
+
+            Assert.Equal((RequestStates.Done, (string?)"Cleared the armor-name and latest-maps caches."), Outcome(bot, byServer));
+            Assert.Equal((RequestStates.Done, (string?)"Cleared the armor-name and latest-maps caches."), Outcome(bot, bySite));
+            Assert.Empty(bot.Events(BotEvents.RequestRejected, BotEvents.RequestsOff));
+            Assert.DoesNotContain(bot.Logger.Entries, entry => entry.Message.Contains("SIGNING_KEY"));
+        }
+
+        // A row signed with neither key is refused for its signature, naming no key, and so is one the website signed while
+        // the bot holds only the server's key, as before the website had one, or one the dashboard signed while it holds only
+        // the site's
+        [Fact]
+        public async Task ARowSignedWithAnotherKeyIsRefused()
+        {
+            const string NotMatched = "This request's signature didn't match a key the bot holds";
+
+            await using (var both = await RequestBot.StartAsync(siteKey: SignedRequests.SiteKeyText))
+            {
+                var forged = both.Add(RequestKinds.CachesClear, key: OtherKey);
+
+                await both.TickAsync();
+
+                Assert.Equal((RequestStates.Refused, (string?)null), (both.Row(forged).state, both.Row(forged).signed_with));
+                Assert.StartsWith(NotMatched, both.Row(forged).result);
+                Assert.Equal(["request 1 refused: its signature didn't match"], both.Events(BotEvents.RequestRejected).Select(row => row.Detail));
+                Assert.Equal([RequestTexts.RejectionMessage(forged, Rejection.Signature)], both.Messages());
+            }
+
+            await using (var serverOnly = await RequestBot.StartAsync())
+            {
+                var bySite = serverOnly.Add(RequestKinds.CachesClear, key: SignedRequests.SiteKey);
+                var byServer = serverOnly.Add(RequestKinds.CachesClear);
+
+                await serverOnly.TickAsync();
+
+                Assert.Equal(RequestStates.Refused, serverOnly.Row(bySite).state);
+                Assert.StartsWith(NotMatched, serverOnly.Row(bySite).result);
+                Assert.Equal(RequestStates.Done, serverOnly.Row(byServer).state);
+            }
+
+            await using var siteOnly = await RequestBot.StartAsync(useKey: false, siteKey: SignedRequests.SiteKeyText);
+            var server = siteOnly.Add(RequestKinds.CachesClear);
+            var site = siteOnly.Add(RequestKinds.CachesClear, key: SignedRequests.SiteKey);
+
+            await siteOnly.TickAsync();
+
+            Assert.Equal(RequestStates.Refused, siteOnly.Row(server).state);
+            Assert.StartsWith(NotMatched, siteOnly.Row(server).result);
+            Assert.Equal(RequestStates.Done, siteOnly.Row(site).state);
+
+            // The server's key emptied while the site's works, as env.example says to turn the dashboard's requests off: the
+            // dashboard still holds its key and the bot was recreated, so of the owner's message's two causes the true one is
+            // that the writer and the bot hold different keys
+            Assert.Empty(siteOnly.Events(BotEvents.RequestsOff));
+            Assert.Equal([NotMatchedMessage(server)], siteOnly.Messages());
+        }
+
+        // The owner's message about a signature that didn't match, word for word: something without the key wrote it, or its
+        // writer and the bot hold different keys, which is true also when one of the bot's two keys can't be used, or was
+        // emptied, while the other works
+        static string NotMatchedMessage(ulong id) => $"MinerBot refused request {id}: its signature didn't match a key the bot holds. Either something without the key "
+            + "wrote it, or its writer and the bot hold different keys, as when a key changed and the bot wasn't recreated. ./status.sh --check on the server says which. "
+            + "Further refusals within the hour aren't sent; the Bot page lists every one.";
+
+        // requests.off, and every row refused because there's no key, only when neither key can be used: an empty site key is
+        // off, as before the website had one, and a usable one is taken even without the server's. The event names each
+        // key's problem, never a value, and a row refused for no key names none.
+        [Theory]
+        [InlineData(null, null, "the server's isn't set, and the site's isn't set")]
+        [InlineData(null, "", "the server's isn't set, and the site's isn't set")]
+        [InlineData(null, "capitals", "the server's isn't set, and the site's isn't 64 hexadecimal digits in small letters")]
+        [InlineData("short", null, "the server's isn't 64 hexadecimal digits in small letters, and the site's isn't set")]
+        [InlineData("short", "capitals", "the server's isn't 64 hexadecimal digits in small letters, and the site's isn't 64 hexadecimal digits in small letters")]
+        [InlineData(null, "site", null)]
+        [InlineData("short", "site", null)]
+        [InlineData("server", null, null)]
+        [InlineData("server", "", null)]
+        [InlineData("server", "capitals", null)]
+        public async Task RequestsAreOffOnlyWithoutAnyKey(string? server, string? site, string? off)
+        {
+            static string? Setting(string? which) => which switch
+            {
+                "server" => SignedRequests.KeyText,
+                "site" => SignedRequests.SiteKeyText,
+                "short" => SignedRequests.KeyText[..63],
+                "capitals" => SignedRequests.SiteKeyText.ToUpperInvariant(),
+                _ => which
+            };
+
+            await using var bot = await RequestBot.StartAsync(key: Setting(server), useKey: server != null, siteKey: Setting(site));
+            var byServer = bot.Add(RequestKinds.CachesClear);
+            var bySite = bot.Add(RequestKinds.CachesClear, key: SignedRequests.SiteKey);
+
+            await bot.TickAsync();
+            await bot.TickAsync();
+
+            if (off != null)
+            {
+                const string NoKey = "The bot has no usable request-signing key, so it takes no requests. ./status.sh --check on the server says why.";
+
+                Assert.Equal((RequestStates.Refused, (string?)NoKey, (string?)null), (bot.Row(byServer).state, bot.Row(byServer).result, bot.Row(byServer).signed_with));
+                Assert.Equal((RequestStates.Refused, (string?)NoKey, (string?)null), (bot.Row(bySite).state, bot.Row(bySite).result, bot.Row(bySite).signed_with));
+                Assert.Equal([$"neither request-signing key is usable ({off}), so the bot acts on no request"], bot.Events(BotEvents.RequestsOff).Select(row => row.Detail));
+                Assert.Empty(bot.Events(BotEvents.RequestRejected));
+            }
+            else
+            {
+                Assert.Empty(bot.Events(BotEvents.RequestsOff));
+                Assert.Equal(server == "server" ? RequestStates.Done : RequestStates.Refused, bot.Row(byServer).state);
+                Assert.Equal(site == "site" ? RequestStates.Done : RequestStates.Refused, bot.Row(bySite).state);
+            }
+
+            // An empty site key is off, which is no problem, and one in another form is one warning
+            Assert.Equal(site == "capitals" ? 1 : 0, bot.Logger.Entries.Count(entry => entry.Message.Contains("SITE_REQUEST_SIGNING_KEY")));
+
+            // A server's key that can't be used is one warning too, by its setting's name and problem, which says whether the bot
+            // still takes the website's requests: with a usable site key it does, and the owner has only this line and status.sh
+            // to go on, since requests aren't off; without one it acts on none
+            var problem = server switch
+            {
+                null => "isn't set",
+                "short" => "isn't 64 hexadecimal digits in small letters",
+                _ => null
+            };
+            (LogLevel, string)[] serverWarning = problem == null ? [] : [(LogLevel.Warning, off == null
+                ? $"REQUEST_SIGNING_KEY {problem}, so the bot refuses every request signed with the server's key, which the dashboard and request.sh sign with, and "
+                  + "takes the website's. Run ./setup-dashboard.sh --no-questions on the server."
+                : $"REQUEST_SIGNING_KEY {problem}, so the bot acts on no request and refuses each one, saying why. Run ./setup-dashboard.sh --no-questions on the server.")];
+            Assert.Equal(serverWarning, bot.Logger.Entries.Where(entry => entry.Message.StartsWith("REQUEST_SIGNING_KEY ", StringComparison.Ordinal))
+                .Select(entry => (entry.Level, entry.Message)));
+            Assert.All(new[] { SignedRequests.KeyText, SignedRequests.SiteKeyText }, value =>
+                Assert.DoesNotContain(bot.Logger.Entries, entry => entry.Message.Contains(value[..32], StringComparison.OrdinalIgnoreCase)));
+        }
+
+        // The runbook's notes on the request-signing keys say what the bot does, as the test above holds it to: wherever they
+        // name requests.off, it comes only when neither key can be used, never for a missing server's key alone, which the
+        // website's requests outlast. Each says so in the rule's own form, "only when" with "neither", or with "can't" and
+        // "either": "either" alone also fits the opposite rule, "when either key is missing".
+        [Fact]
+        public void TheRunbookSaysRequestsAreOffOnlyWithoutEitherKey()
+        {
+            var runbook = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "bot-source", "deploy-README.md")).Replace("\r\n", "\n");
+            var notes = Regex.Match(runbook, @"^### The request-signing key\n(?<body>.*?)^### ", RegexOptions.Multiline | RegexOptions.Singleline).Groups["body"].Value;
+            var off = notes.Split("\n- ").SelectMany(note => Regex.Split(note.Replace("\n  ", " "), @"(?<=\.)\s+")).Where(sentence => sentence.Contains("`requests.off`"))
+                .ToList();
+
+            Assert.NotEmpty(off);
+            Assert.All(off, sentence => Assert.Matches(@"\bonly when\b[^.;]*?(?:\bneither\b|\bcan't\b[^.;]*?\beither\b)", sentence));
+        }
+
+        // A site key in another form, such as one typed in capitals, is one warning, which names the setting and its problem
+        // but never the value, and the bot goes on with the server's key: requests aren't off, and a row the website signed is
+        // refused for its signature, with the owner's message for one, which holds for a writer on the right key
+        [Fact]
+        public async Task ASecondKeyThatIsntWellFormedIsNeverQuoted()
+        {
+            var malformed = SignedRequests.SiteKeyText.ToUpperInvariant();
+            await using var bot = await RequestBot.StartAsync(siteKey: malformed);
+            var byServer = bot.Add(RequestKinds.CachesClear);
+            var bySite = bot.Add(RequestKinds.CachesClear, key: SignedRequests.SiteKey);
+
+            await bot.TickAsync();
+            await bot.TickAsync();
+
+            Assert.Equal(RequestStates.Done, bot.Row(byServer).state);
+            Assert.Equal(RequestStates.Refused, bot.Row(bySite).state);
+            Assert.StartsWith("This request's signature didn't match a key the bot holds", bot.Row(bySite).result);
+            Assert.Empty(bot.Events(BotEvents.RequestsOff));
+            Assert.Equal([NotMatchedMessage(bySite)], bot.Messages());
+
+            var warning = Assert.Single(bot.Logger.Entries, entry => entry.Message.Contains("SIGNING_KEY"));
+            Assert.Equal((LogLevel.Warning, "SITE_REQUEST_SIGNING_KEY isn't 64 hexadecimal digits in small letters, so the bot refuses every request the website signs."),
+                (warning.Level, warning.Message));
+
+            // Nothing the bot writes holds the value, or even half of it, in either case
+            foreach (var value in new[] { malformed[..32], malformed[32..] })
+            {
+                Assert.DoesNotContain(bot.Logger.Entries, entry => entry.Message.Contains(value, StringComparison.OrdinalIgnoreCase));
+                Assert.DoesNotContain(bot.Recorder.PeekEvents(1000), row => (row.detail ?? "").Contains(value, StringComparison.OrdinalIgnoreCase));
+                Assert.DoesNotContain(bot.Data.Rows, row => (row.result ?? "").Contains(value, StringComparison.OrdinalIgnoreCase));
+                Assert.DoesNotContain(bot.Messages(), message => (message ?? "").Contains(value, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+
+        // The key that verified a row goes on it with the bot's verdict, whatever the verdict: taken, refused once its
+        // signature passed, for a used key, a role, its limit or its kind's own conditions, expired, or refused because its
+        // handling threw after the checks. A row whose signature didn't pass, or that couldn't be read, names no key.
+        [Fact]
+        public async Task TheKeyThatVerifiedIsRecorded()
+        {
+            await using var bot = await RequestBot.StartAsync(siteKey: SignedRequests.SiteKeyText);
+            var site = SignedRequests.SiteKey;
+            var now = bot.Clock;
+
+            // A limit another run spent a minute ago
+            var spent = bot.Add(RequestKinds.SteamReconnect);
+            bot.Data.ClaimFor(spent, 999, now.AddMinutes(-1));
+
+            // The first row the limits are counted for
+            var thrown = bot.Add(RequestKinds.CachesClear, key: site);
+            bot.Data.FailNext(nameof(FakeRequestData.CountClaims), new InvalidOperationException("zz-marker"));
+
+            var used = SignedRequests.Signed(RequestKinds.CachesClear, now, key: site);
+            var shortSignature = SignedRequests.Signed(RequestKinds.CachesClear, now, key: site);
+            shortSignature.signature = new byte[16];
+            var unreadable = bot.Add(RequestKinds.CachesClear, key: site);
+            bot.Data.Unreadable.Add(unreadable);
+
+            var rows = new (ulong Id, string State, string? SignedWith)[]
+            {
+                (thrown, RequestStates.Refused, RequestSigners.Site),
+                (unreadable, RequestStates.Refused, null),
+                (bot.Add(RequestKinds.CachesClear), RequestStates.Done, RequestSigners.Server),
+                (bot.Data.Add(used), RequestStates.Done, RequestSigners.Site),
+                (bot.Add(RequestKinds.BotRestart, role: RequestRoles.Admin, key: site), RequestStates.Refused, RequestSigners.Site),
+                (bot.Data.Add(SignedRequests.Signed(RequestKinds.CachesClear, now - TwoMinutes, key: site)), RequestStates.Expired, RequestSigners.Site),
+                (bot.Add(RequestKinds.SteamReconnect, key: site), RequestStates.Refused, RequestSigners.Site),
+                (bot.Add(RequestKinds.PostsResume, key: site), RequestStates.Refused, RequestSigners.Site),
+                (bot.Add(RequestKinds.CachesClear, key: OtherKey), RequestStates.Refused, null),
+                (bot.Data.Add(shortSignature), RequestStates.Refused, null)
+            };
+
+            await bot.TickAsync();
+
+            Assert.All(rows, row => Assert.Equal((row.State, row.SignedWith), (bot.Row(row.Id).state!, bot.Row(row.Id).signed_with)));
+            Assert.Equal("The bot couldn't read this request (InvalidOperationException), so it didn't act on it.", bot.Row(thrown).result);
+            Assert.Equal("Posts aren't paused.", bot.Row(rows[7].Id).result);
+
+            // The same row written again with its key, which this run took
+            var again = bot.Data.Add(used);
+            await bot.TickAsync();
+
+            Assert.Equal((RequestStates.Refused, (string?)"This request was already used, so the bot didn't act on it again.", (string?)RequestSigners.Site),
+                (bot.Row(again).state, bot.Row(again).result, bot.Row(again).signed_with));
+        }
+
+        // The owner's messages name the key that verified the request, so one signed with a leaked key says which key to cut
+        // off: the site's, or the server's, which the dashboard and request.sh share. So do the sign-in message, and the message
+        // the next run sends about a restart taken off Discord. A row an older bot took names none, and so does one a later bot
+        // recorded with a word for a key this bot doesn't know, as after a rollback: it can't say what that key is.
+        [Fact]
+        public async Task TheOwnersMessageNamesTheKey()
+        {
+            await using var bot = await RequestBot.StartAsync(siteKey: SignedRequests.SiteKeyText);
+            var site = SignedRequests.SiteKey;
+            var restarted = bot.Data.Add(SignedRequests.Signed(RequestKinds.BotRestart, bot.Clock.AddMinutes(-5), name: "Jane", key: site));
+            bot.Data.FinishFor(restarted, 999, bot.Clock.AddMinutes(-5), RequestStates.Done, RequestSigners.Site);
+            var older = bot.Data.Add(SignedRequests.Signed(RequestKinds.BotRestart, bot.Clock.AddMinutes(-4)));
+            bot.Data.FinishFor(older, 998, bot.Clock.AddMinutes(-4), RequestStates.Done);
+            const string LaterSigner = "tools";
+            Assert.False(RequestSigners.IsKnown(LaterSigner));
+            var later = bot.Data.Add(SignedRequests.Signed(RequestKinds.BotRestart, bot.Clock.AddMinutes(-3)));
+            bot.Data.FinishFor(later, 997, bot.Clock.AddMinutes(-3), RequestStates.Done, LaterSigner);
+
+            var pause = bot.Add(RequestKinds.PostsPause, argument: "Maintenance", key: site);
+            var resume = bot.Add(RequestKinds.PostsResume);
+            var signin = bot.Add(RequestKinds.OwnerSigninAlert, key: site);
+
+            await bot.TickAsync();
+
+            var messages = bot.Messages();
+            Assert.Equal(6, messages.Count);
+            Assert.Equal($"MinerBot restarted and is back, as `Jane` (Discord ID 123456789012345678) asked on MinerBot's staff pages (request {restarted}), signed with the "
+                + "site's key. It couldn't tell you before it stopped.", messages[0]);
+            Assert.Equal($"MinerBot restarted and is back, as `Owner` (Discord ID 123456789012345678) asked on MinerBot's staff pages (request {older}). It couldn't tell "
+                + "you before it stopped.", messages[1]);
+            Assert.Equal($"MinerBot restarted and is back, as `Owner` (Discord ID 123456789012345678) asked on MinerBot's staff pages (request {later}). It couldn't tell "
+                + "you before it stopped.", messages[2]);
+            Assert.StartsWith($"Pause posts, asked for on MinerBot's staff pages by `Owner` (Discord ID 123456789012345678), request {pause}, signed with the site's key: "
+                + "Posts are paused.", messages[3]);
+            Assert.StartsWith($"{RequestKinds.Find(RequestKinds.PostsResume)!.Label}, asked for on MinerBot's staff pages by `Owner` (Discord ID 123456789012345678), "
+                + $"request {resume}, signed with the server's key (the dashboard or request.sh): Posts are resumed.", messages[4]);
+            Assert.Equal($"Staff access: `Owner` (Discord ID 123456789012345678) was let into MinerBot's staff pages as Owner at 12:06 UTC on 2026-11-20 (request {signin}), "
+                + "signed with the site's key. If that wasn't them, take away their access and check the bot audit log.", messages[5]);
+
+            // The bot's history keeps no key, as it keeps no name
+            Assert.All(bot.Events(BotEvents.AlertSent), row => Assert.DoesNotContain("key", row.Detail));
+        }
+
+        // One key held twice can't tell the website from the server: the bot takes the rows, records the server's key for
+        // each, and says so once in its log, never quoting the key; status.sh --check reports it every night. The owner's
+        // messages say the key is the site's too, rather than name the dashboard or request.sh as the writer, so a request
+        // signed with it after a leak of either copy names both keys to cut off: the website's, as here, signed it as well
+        // as the server's could. The runbook quotes those words, so the owner can tell such a message from the others, and
+        // both runbooks act on them, in words each quotes: the website's cut-off rotates the server's key too, and a leaked
+        // server key goes to that cut-off rather than to its rotation alone. Those must be words the messages say, or the
+        // owner waits for words that never come, and a key held as both stays valid after its leak, as the server's or as the
+        // website's, since --check no longer sees it once a line of bot.env has changed.
+        [Fact]
+        public async Task TheSameKeyTwiceIsNamedTheServersAndWarnedOnce()
+        {
+            using var exitCode = new ExitCodeKept();
+            await using var bot = await RequestBot.StartAsync(siteKey: SignedRequests.KeyText);
+
+            // An earlier run's restart, past the restart's limit, whose message that run couldn't send
+            var restarted = bot.Data.Add(SignedRequests.Signed(RequestKinds.BotRestart, bot.Clock.AddMinutes(-11)));
+            bot.Data.FinishFor(restarted, 999, bot.Clock.AddMinutes(-11), RequestStates.Done, RequestSigners.Server);
+            var id = bot.Add(RequestKinds.CachesClear);
+            var pause = bot.Add(RequestKinds.PostsPause, argument: "From the website");
+            var signin = bot.Add(RequestKinds.OwnerSigninAlert);
+            var restart = bot.Add(RequestKinds.BotRestart);
+
+            await bot.TickAsync();
+            await bot.TickAsync();
+
+            Assert.All(new[] { id, pause, signin, restart }, taken => Assert.Equal((RequestStates.Done, (string?)RequestSigners.Server),
+                (bot.Row(taken).state, bot.Row(taken).signed_with)));
+            var warning = Assert.Single(bot.Logger.Entries, entry => entry.Message.Contains("SIGNING_KEY"));
+            Assert.Equal((LogLevel.Warning, "SITE_REQUEST_SIGNING_KEY is the same key as REQUEST_SIGNING_KEY, so the bot can't tell the website's requests from the "
+                + "server's, and records each as signed with the server's key. ./status.sh --check reports it."), (warning.Level, warning.Message));
+            Assert.DoesNotContain(bot.Logger.Entries, entry => entry.Message.Contains(SignedRequests.KeyText[..32], StringComparison.OrdinalIgnoreCase));
+
+            const string Both = ", signed with the server's key, which is the site's key too (the dashboard, request.sh or the website)";
+            var messages = bot.Messages();
+            Assert.Equal(4, messages.Count);
+            Assert.Equal($"MinerBot restarted and is back, as `Owner` (Discord ID 123456789012345678) asked on MinerBot's staff pages (request {restarted}){Both}. "
+                + "It couldn't tell you before it stopped.", messages[0]);
+            Assert.StartsWith($"Pause posts, asked for on MinerBot's staff pages by `Owner` (Discord ID 123456789012345678), request {pause}{Both}: Posts are paused.",
+                messages[1]);
+            Assert.Equal($"Staff access: `Owner` (Discord ID 123456789012345678) was let into MinerBot's staff pages as Owner at 12:06 UTC on 2026-11-20 (request {signin})"
+                + $"{Both}. If that wasn't them, take away their access and check the bot audit log.", messages[2]);
+            Assert.Equal($"Restart the bot, asked for on MinerBot's staff pages by `Owner` (Discord ID 123456789012345678), request {restart}{Both}: The bot is restarting. "
+                + "It's usually back within a minute.", messages[3]);
+            Assert.DoesNotContain(messages, message => (message ?? "").Contains("(the dashboard or request.sh)"));
+            Assert.DoesNotContain(messages, message => (message ?? "").Contains(SignedRequests.KeyText[..32], StringComparison.OrdinalIgnoreCase));
+
+            var runbook = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "bot-source", "deploy-README.md")).Replace("\r\n", "\n").Replace("\n  ", " ");
+            Assert.Contains($"\"...{Both}\"", runbook);
+
+            var quoted = new[] { "deploy-README.md", "deploy-README.txt" }.Select(name => Regex.Matches(
+                    Regex.Replace(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "bot-source", name)), @"\s+", " "),
+                    @"direct messages (?:say|have said) the server's key ""(?<said>[^""]+)""")
+                .Select(match => match.Groups["said"].Value).ToList()).ToList();
+            Assert.All(quoted, quotes => Assert.NotEmpty(quotes));
+            Assert.All(quoted.SelectMany(quotes => quotes), said => Assert.Contains(said, Both));
+        }
+
+        // The signature is checked against each key the bot holds whichever one matched, so the time a check takes doesn't
+        // say which key signed a row
+        [Fact]
+        public void BothKeysAreCheckedWhicheverSigned()
+        {
+            var both = new RequestKeys(SignedRequests.Key, SignedRequests.SiteKey);
+            var now = RequestBot.Now.UtcDateTime;
+
+            foreach (var key in new[] { SignedRequests.Key, SignedRequests.SiteKey, OtherKey })
+            {
+                var checks = 0;
+                var row = SignedRequests.Signed(RequestKinds.CachesClear, now, key: key);
+
+                RequestChecks.Check(row, both, now, _ => false, (with, fields, signature) =>
+                {
+                    checks++;
+                    return RequestSigning.Verify(with, fields, signature);
+                });
+
+                Assert.Equal(2, checks);
+            }
+
+            var serverOnly = 0;
+            RequestChecks.Check(SignedRequests.Signed(RequestKinds.CachesClear, now), new RequestKeys(SignedRequests.Key, null), now, _ => false, (with, fields, signature) =>
+            {
+                serverOnly++;
+                return RequestSigning.Verify(with, fields, signature);
+            });
+
+            Assert.Equal(1, serverOnly);
+        }
+
+        // Each key's check is RequestSigning.Verify, whose compare takes a fixed time, as RequestSigningTests reads from its
+        // source, and the checks compare a signature no other way. Read from the checks' own source, which the project
+        // copies in, since a compare that stops at the first byte that differs passes every other test.
+        [Fact]
+        public void EachKeyIsCheckedInFixedTime()
+        {
+            var source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "bot-source", "RequestChecks.cs"));
+
+            Assert.Contains("verify ??= (key, signed, signature) => RequestSigning.Verify(key, signed, signature);", source);
+            Assert.Equal(["keys.Server", "keys.Site"], Regex.Matches(source, @"\bverify\((keys\.\w+), fields, row\.signature\)").Select(match => match.Groups[1].Value));
+            Assert.DoesNotContain("SequenceEqual", source);
+            Assert.DoesNotContain("RequestSigning.Sign(", source);
+            Assert.DoesNotMatch(new Regex(@"\bsignature\s*[!=]=|[!=]=\s*(row\.)?signature\b"), source);
+        }
+
+        // The bot's container takes bot.env whole, so the site's key reaches it as the server's does, and nothing in its
+        // section sets either over bot.env
+        [Fact]
+        public void ComposeGivesTheBotBothKeys()
+        {
+            var compose = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "bot-source", "compose.yml")).Replace("\r\n", "\n");
+            var bot = Regex.Match(compose, @"^  bot:\n(?<body>(?:    .*\n|\s*\n)+)", RegexOptions.Multiline).Groups["body"].Value;
+
+            Assert.Matches(@"(?m)^    env_file: \./bot\.env$", bot);
+            Assert.DoesNotContain("SIGNING_KEY", bot);
+        }
+
+        // And bot.env reaches the bot's container alone: the dashboard, the app the web reaches, takes dashboard.env
+        // and nothing else, and no other service's section names bot.env or a signing key. So only the bot and the
+        // website hold the website's key, and a request the dashboard signs can never be recorded, and named to the
+        // owner, as the website's, which would send the owner to cut off the wrong key
+        [Fact]
+        public void ComposeGivesBotEnvToTheBotAlone()
+        {
+            var compose = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "bot-source", "compose.yml")).Replace("\r\n", "\n");
+            var services = Regex.Match(compose, @"^services:\n(?<body>(?:[ #].*\n|\s*\n)+)", RegexOptions.Multiline).Groups["body"].Value;
+            var sections = Regex.Matches(services, @"^  (?<name>[\w.-]+):\n(?<body>(?:    .*\n|\s*\n)+)", RegexOptions.Multiline)
+                .ToDictionary(match => match.Groups["name"].Value, match => match.Groups["body"].Value);
+            var dashboardFiles = Regex.Match(sections["dashboard"], @"(?m)^    env_file:(?<files>.*\n(?:      .*\n)*)").Groups["files"].Value;
+
+            Assert.Contains("bot", sections.Keys);
+            Assert.All(sections.Where(section => section.Key != "bot"), section =>
+            {
+                Assert.DoesNotContain("bot.env", section.Value);
+                Assert.DoesNotContain("SIGNING_KEY", section.Value);
+            });
+            Assert.Single(Regex.Matches(sections["dashboard"], @"(?m)^    env_file:"));
+            Assert.Equal(["./dashboard.env"], Regex.Matches(dashboardFiles, @"[\w./-]+\.env\b").Select(match => match.Value));
         }
 
         // Forged and malformed rows
@@ -111,8 +542,8 @@ namespace MinerBot.Tests
 
             await bot.TickAsync();
 
-            Assert.Equal((RequestStates.Refused, (string?)("This request's signature didn't match the bot's key, so the bot didn't act on it: the row was written or "
-                + "changed without the key, or the two apps hold different keys. ./status.sh --check on the server says which.")), Outcome(bot, id));
+            Assert.Equal((RequestStates.Refused, (string?)("This request's signature didn't match a key the bot holds, so the bot didn't act on it: the row was "
+                + "written or changed without the key, or its writer and the bot hold different keys. ./status.sh --check on the server says which.")), Outcome(bot, id));
             Assert.Equal([(BotEvents.RequestRejected, (string?)"request 1 refused: its signature didn't match")], bot.Events(BotEvents.RequestRejected));
             Assert.DoesNotContain(bot.Recorder.PeekEvents(1000), row => row.detail != null && row.detail.Contains("bot.explode"));
         }
@@ -154,7 +585,7 @@ namespace MinerBot.Tests
             await bot.TickAsync();
 
             Assert.Equal(RequestStates.Refused, bot.Row(id).state);
-            Assert.StartsWith("This request's signature didn't match the bot's key", bot.Row(id).result);
+            Assert.StartsWith("This request's signature didn't match a key the bot holds", bot.Row(id).result);
             Assert.Single(bot.Events(BotEvents.RequestRejected));
             Assert.Empty(bot.Posts());
             Assert.Equal([RequestTexts.RejectionMessage(id, Rejection.Signature)], bot.Messages());
@@ -617,12 +1048,12 @@ namespace MinerBot.Tests
 
             Assert.All(unreadable, id => Assert.Equal((RequestStates.Refused, (string?)"The bot couldn't read this request (DataException), so it didn't act on it."), Outcome(bot, id)));
             Assert.Equal((RequestStates.Refused, (string?)"The bot couldn't read this request (InvalidOperationException), so it didn't act on it."), Outcome(bot, thrown));
-            Assert.Equal(["request 1 refused: it isn't in the form the dashboard writes", "requests 2 to 5 refused: they aren't in the form the dashboard writes (4 in one minute)"],
+            Assert.Equal(["request 1 refused: it isn't in the form MinerBot's staff pages write", "requests 2 to 5 refused: they aren't in the form MinerBot's staff pages write (4 in one minute)"],
                 bot.Events(BotEvents.RequestRejected).Select(row => row.Detail));
             // The owner's message says what the event says: these rows were never checked against the key
-            Assert.Equal([$"MinerBot refused dashboard request {unreadable[0]}: it isn't in the form the dashboard writes, so something other than the dashboard wrote it. "
+            Assert.Equal([$"MinerBot refused request {unreadable[0]}: it isn't in the form MinerBot's staff pages write, so something else wrote it. "
                 + "Further refusals within the hour aren't sent; the Bot page lists every one."], bot.Messages());
-            Assert.Equal([$"request {unreadable[0]}: refused, not in the dashboard's form"], bot.Events(BotEvents.AlertSent).Select(row => row.Detail));
+            Assert.Equal([$"request {unreadable[0]}: refused, not in the staff pages' form"], bot.Events(BotEvents.AlertSent).Select(row => row.Detail));
             Assert.Single(bot.Logger.Entries, entry => entry.Message.Contains("couldn't read a request"));
             Assert.DoesNotContain(bot.Logger.Entries, entry => entry.Message.Contains("0000-00-00") || entry.Message.Contains("zz-marker"));
         }
@@ -738,11 +1169,11 @@ namespace MinerBot.Tests
             var rows = new (ulong Id, string State, string Result)[]
             {
                 (Changed(row => row.signature = new byte[31]), RequestStates.Refused,
-                    "This request isn't in the form the dashboard writes, so the bot didn't act on it."),
+                    "This request isn't in the form MinerBot's staff pages write, so the bot didn't act on it."),
                 (Changed(row => row.request_key = row.request_key.ToUpperInvariant()), RequestStates.Refused,
-                    "This request isn't in the form the dashboard writes, so the bot didn't act on it."),
+                    "This request isn't in the form MinerBot's staff pages write, so the bot didn't act on it."),
                 (bot.Data.Add(SignedRequests.Row(Fields(RequestKinds.CachesClear, now, TwoMinutes), OtherKey)), RequestStates.Refused,
-                    "This request's signature didn't match the bot's key, so the bot didn't act on it: the row was written or changed without the key, or the two apps hold different keys. ./status.sh --check on the server says which."),
+                    "This request's signature didn't match a key the bot holds, so the bot didn't act on it: the row was written or changed without the key, or its writer and the bot hold different keys. ./status.sh --check on the server says which."),
                 (bot.Data.Add(SignedRequests.Row(Fields("bot.explode", now, TwoMinutes))), RequestStates.Refused,
                     "The bot doesn't know this kind of request, so it didn't act on it."),
                 (bot.Add(RequestKinds.CachesClear, role: RequestRoles.ServerAdmin), RequestStates.Refused,
@@ -959,10 +1390,12 @@ namespace MinerBot.Tests
             await using var bot = await RequestBot.StartAsync();
             var id = bot.Add(RequestKinds.BotRestart);
             var messagesAtStop = -1;
+            var loggedAtStop = new List<(LogLevel, string)>();
             bot.Lifetime.OnStop = () =>
             {
                 bot.Data.Note("StopApplication");
                 messagesAtStop = bot.Messages().Count;
+                loggedAtStop.AddRange(bot.Logger.Entries.Select(entry => (entry.Level, entry.Message)));
             };
 
             await bot.TickAsync();
@@ -971,8 +1404,12 @@ namespace MinerBot.Tests
             Assert.Equal(["Claim", "Finish", "SetDm", "StopApplication"], steps);
             Assert.Equal(1, messagesAtStop);
             Assert.Equal((RequestStates.Done, RequestDmStates.Sent), (bot.Row(id).state, bot.Row(id).dm_state));
-            Assert.Equal("Restart the bot, asked for on the MinerBot dashboard by `Owner` (Discord ID 123456789012345678), request 1: The bot is restarting. It's usually back within a minute.",
+            Assert.Equal("Restart the bot, asked for on MinerBot's staff pages by `Owner` (Discord ID 123456789012345678), request 1, signed with the server's key (the dashboard or "
+                + "request.sh): The bot is restarting. It's usually back within a minute.",
                 Assert.Single(bot.Messages()));
+
+            // The bot's log says why it stops before it does, in words true of whichever app asked
+            Assert.Contains((LogLevel.Warning, $"The bot restarts, as request {id} asked"), loggedAtStop);
         }
 
         // The result couldn't be saved, though it landed: no stop, and the correction wins once the database answers
@@ -1276,7 +1713,8 @@ namespace MinerBot.Tests
             bot.Status.Reading = FakeDiscordStatus.Up;
             await bot.TickAsync();
 
-            Assert.Equal("MinerBot restarted, as `Jane` (Discord ID 123456789012345678) asked on the dashboard (request 1), and is back. It couldn't tell you before it stopped.",
+            Assert.Equal("MinerBot restarted and is back, as `Jane` (Discord ID 123456789012345678) asked on MinerBot's staff pages (request 1), signed with the server's key "
+                + "(the dashboard or request.sh). It couldn't tell you before it stopped.",
                 Assert.Single(bot.Messages()));
             Assert.Equal(RequestDmStates.Sent, bot.Row(id).dm_state);
             Assert.Equal("request 1: Restart the bot, told after the restart", Assert.Single(bot.Events(BotEvents.AlertSent)).Detail);
@@ -1297,7 +1735,7 @@ namespace MinerBot.Tests
 
             await bot.TickAsync();
 
-            Assert.StartsWith($"MinerBot restarted, as `Owner` (Discord ID 123456789012345678) asked on the dashboard (request {recent}), and is back.",
+            Assert.StartsWith($"MinerBot restarted and is back, as `Owner` (Discord ID 123456789012345678) asked on MinerBot's staff pages (request {recent}).",
                 Assert.Single(bot.Messages()));
             Assert.Equal(((string?)null, (string?)RequestDmStates.Sent), (bot.Row(older).dm_state, bot.Row(recent).dm_state));
         }

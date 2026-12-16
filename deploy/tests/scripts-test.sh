@@ -227,6 +227,8 @@ key1=$(printf 'mbtest proxy key one' | sha256sum | cut -c1-64)
 # The request-signing key the states from setup on hold in both env files, and another one
 req1=$(printf 'mbtest request key one' | sha256sum | cut -c1-64)
 req2=$(printf 'mbtest request key two' | sha256sum | cut -c1-64)
+# The website's own request-signing key, which only cases 22 and 48 put in bot.env
+site1=$(printf 'mbtest site request key' | sha256sum | cut -c1-64)
 pw1=MbtestDbPassword0123456789abcdefghijklmn
 aud=$(printf 'mbtest access audience' | sha256sum | cut -c1-64)
 cpanel_secret=MBTEST-CPANEL-SECRET-0123
@@ -521,7 +523,7 @@ harvest_secrets() {   # the secrets of the case's state, for case 19
         if [ -f /fake/db/password ]; then cat /fake/db/password; fi
         if [ -f /fake/db/bot-password ]; then cat /fake/db/bot-password; fi
         for f in "$home/bot.env" "$home/bot.env.previous" "$home/bot.env.next"; do
-            if [ -f "$f" ]; then sed -n 's/^BOTTOKEN=//p; s/^STEAMWEB_PUB_KEY=//p; s/^REQUEST_SIGNING_KEY=//p' "$f"; fi
+            if [ -f "$f" ]; then sed -n 's/^BOTTOKEN=//p; s/^STEAMWEB_PUB_KEY=//p; s/^REQUEST_SIGNING_KEY=//p; s/^SITE_REQUEST_SIGNING_KEY=//p' "$f"; fi
         done
     } >> /fake/secrets.txt 2> /dev/null
 }
@@ -4585,6 +4587,150 @@ EOF
     verdict
 }
 
+case_48() {
+    begin 48 "status.sh and the website's request-signing key: --check is silent while bot.env has none, which turns the website's requests off, and while it holds one unlike the server's that the bot's container runs with; it names each problem on a line of its own, saying what to run and never printing a key: the bot made before the key was written, a key in capitals, lines that break the safe-character rule, which status.sh can't read and never takes for none, while Compose trims them into a key or none, so the bot's container says what the bot runs with, and a bot Compose gave a key is never said to refuse the website's requests (a space or a carriage return at the end, a note after a space, the server's key so written, whose remedy rotates the server's key first and, after a leak, empties the line rather than write the key again, also once bot.env holds a new server's key the bot wasn't made again with, and a cut-off that left a space, before and after the recreate), lines Compose reads as the key that status.sh can't, which it reports the same way, never with the bot's recreate alone (after export, the server's key indented, an emptied line above one after export, and one above a line indented by a no-break space), and the server's key held twice, whose remedy says to empty the line too after a leak, also with no dashboard.env; the plain look says each the same; request.sh never looks at the website's key"
+    sited() {   # sited <name> <what's wrong> <expected line>: --check with that one problem prints that line alone, and exit 1
+        in_home "$1" 60 ./status.sh --check
+        expect_exit 1 "--check with $2"
+        [ "$(wc -l < "$last")" = 1 ] || problem "--check with $2 didn't print exactly one line" "$(cat "$last")"
+        expect_said "$3" "--check with $2"
+        ! said "$site1" && ! said "${site1^^}" && ! said "$req1" || problem "--check with $2 printed a key"
+    }
+    restore deployed
+    socket_folder
+    containers_made_now
+    in_home none 60 ./status.sh --check
+    expect_exit 0 "--check without a site key"
+    [ ! -s "$last" ] || problem "--check printed something without a site key" "$(excerpt)"
+    in_home look-none 60 ./status.sh
+    expect_said "Site request key: none in bot.env, so the bot takes no requests from the website" "the plain look without a site key"
+
+    # A key of its own, which the bot's container was made with
+    printf 'SITE_REQUEST_SIGNING_KEY=%s\n' "$site1" >> "$home/bot.env"
+    containers_made_now
+    in_home own 60 ./status.sh --check
+    expect_exit 0 "--check with a site key of its own"
+    [ ! -s "$last" ] || problem "--check printed something with a site key of its own" "$(excerpt)"
+    in_home look-own 60 ./status.sh
+    expect_said "Site request key: in bot.env, unlike the server's key, and the same in the bot's container if it exists" "the plain look with a site key of its own"
+    ! said "$site1" || problem "the plain look printed the site key"
+
+    # The bot's container made before the key was written, so it has none
+    sed -i '/^SITE_REQUEST_SIGNING_KEY=/d' /fake/docker/env/minerbot-bot
+    sited before "the bot made before the site key" "The bot runs with another SITE_REQUEST_SIGNING_KEY than bot.env holds, so it judges the website's requests by a key bot.env no longer holds. Recreate it: docker compose up -d --no-build --no-deps --force-recreate bot."
+    in_home look-before 60 ./status.sh
+    expect_said "Site request key: The bot runs with another SITE_REQUEST_SIGNING_KEY than bot.env holds" "the plain look with the bot made before the site key"
+
+    # In capitals, in bot.env and the container alike
+    sed -i "s/^SITE_REQUEST_SIGNING_KEY=.*/SITE_REQUEST_SIGNING_KEY=${site1^^}/" "$home/bot.env"
+    containers_made_now
+    sited capitals "a site key in capitals" "bot.env's SITE_REQUEST_SIGNING_KEY isn't 64 hexadecimal digits in small letters, so the bot refuses every request the website signs. Give it the website's key, or empty it, which turns the website's requests off, then recreate the bot: docker compose up -d --no-build --no-deps --force-recreate bot."
+
+    # Lines that break bot.env's safe-character rule, so status.sh can't read them, and never takes them for none.
+    # Compose trims a space or a carriage return at the end and cuts at " #", so the bot's container, which Compose
+    # made, may hold a key all the same, or an old one: the line says what the bot runs with, from the container, and
+    # never that a bot holding a key refuses the website's requests. The stand-in docker takes bot.env's lines as they
+    # are, so compose_read writes the container's site key as Compose reads the line.
+    local unsafe="bot.env's SITE_REQUEST_SIGNING_KEY breaks the safe-character rule, as a space or a carriage return at its end does, so status.sh can't read it, while Compose reads it its own way:"
+    local takes="the bot runs with a site key of 64 hexadecimal digits in small letters, so it takes the requests the website signs with that key."
+    local rewrite="Write it again as 64 hexadecimal digits in small letters with nothing around them, or empty it, which turns the website's requests off, then recreate the bot: docker compose up -d --no-build --no-deps --force-recreate bot."
+    local same="the bot runs with a site key that's the same key as its REQUEST_SIGNING_KEY, so it can't tell the website's requests from the dashboard's and request.sh's, and neither can be cut off alone."
+    local rotate="First run ./setup-dashboard.sh --no-questions --rotate-request-key, which gives the dashboard and request.sh a key of their own and recreates both apps. If that key may have leaked, empty the line rather than write the key again, as README.txt's entry for the website's key says: the rotation alone leaves it valid as the website's."
+    compose_read() {   # compose_read <value>: the bot's container with the site key Compose read from bot.env's line
+        sed -i "s/^SITE_REQUEST_SIGNING_KEY=.*/SITE_REQUEST_SIGNING_KEY=$1/" /fake/docker/env/minerbot-bot
+    }
+    sed -i "s/^SITE_REQUEST_SIGNING_KEY=.*/SITE_REQUEST_SIGNING_KEY=$site1 /" "$home/bot.env"
+    containers_made_now
+    compose_read "$site1"
+    sited unsafe "a site key with a space at its end" "$unsafe $takes $rewrite"
+    ! said "refuses every request the website signs" || problem "--check said the bot refuses the website's requests, though Compose gave it the key trimmed" "$(cat "$last")"
+    in_home look-unsafe 60 ./status.sh
+    expect_said "Site request key: $unsafe $takes" "the plain look with a site key with a space at its end"
+    ! said "refuses every request the website signs" || problem "the plain look said the bot refuses the website's requests, though Compose gave it the key trimmed"
+    ! said "$site1" || problem "the plain look printed the site key"
+    sed -i "s/^SITE_REQUEST_SIGNING_KEY=.*/SITE_REQUEST_SIGNING_KEY=$site1\r/" "$home/bot.env"
+    sited unsafe-cr "a site key with a carriage return at its end, as a Windows editor leaves it" "$unsafe $takes"
+    sed -i "s/^SITE_REQUEST_SIGNING_KEY=.*/SITE_REQUEST_SIGNING_KEY=$site1 # written by hand/" "$home/bot.env"
+    sited unsafe-note "a site key with a note after it" "$unsafe $takes"
+
+    # The server's key so written: the bot holds one key as both, which still shows, and emptying the line alone would
+    # leave that key the server's, so the line has the server's key rotated first, as the runbooks do. The rotation alone
+    # would leave it the website's, so after a leak the line is emptied, never written again with that key
+    sed -i "s/^SITE_REQUEST_SIGNING_KEY=.*/SITE_REQUEST_SIGNING_KEY=$req1 /" "$home/bot.env"
+    compose_read "$req1"
+    sited unsafe-same "the server's key with a space at its end" "$unsafe $same $rotate $rewrite"
+    # The same after a rotation of the server's key that wrote bot.env and stopped before the bot was made again: the
+    # bot still holds one key as both, so its site key is compared with its own REQUEST_SIGNING_KEY, never bot.env's
+    sed -i "s/^REQUEST_SIGNING_KEY=.*/REQUEST_SIGNING_KEY=$req2/" "$home/bot.env"
+    in_home unsafe-same-unmade 60 ./status.sh --check
+    expect_exit 1 "--check with the server's key with a space at its end, and bot.env on a new server's key the bot wasn't made again with"
+    expect_said "$unsafe $same $rotate $rewrite" "--check with the server's key with a space at its end, and bot.env on a new server's key the bot wasn't made again with"
+    ! said "$site1" && ! said "$req1" && ! said "$req2" || problem "--check with bot.env on a new server's key the bot wasn't made again with printed a key"
+    sed -i "s/^REQUEST_SIGNING_KEY=.*/REQUEST_SIGNING_KEY=$req1/" "$home/bot.env"
+
+    # A cut-off that left a space, with the bot not recreated yet, so it still takes the old key, which shows; recreated,
+    # Compose gives it none, and it refuses the website's requests
+    compose_read "$site1"
+    sed -i "s/^SITE_REQUEST_SIGNING_KEY=.*/SITE_REQUEST_SIGNING_KEY= /" "$home/bot.env"
+    sited cut-not-made "a cut-off that left a space, before the bot's recreate" "$unsafe $takes"
+    compose_read ""
+    sited cut-made "a cut-off that left a space, after the bot's recreate" "$unsafe the bot runs without a usable site key, so it refuses every request the website signs. $rewrite"
+
+    # Lines Compose reads as the key that status.sh can't, since it reads only SITE_REQUEST_SIGNING_KEY= at the start of a
+    # line: after export, indented, or with a space or a colon after the name. Compose takes the last line it reads for a
+    # name, so a recreate gives the bot that line's key again: the line says what the bot holds, never to recreate it
+    # alone, and has the key written again on one line of its own
+    local shape="bot.env has a SITE_REQUEST_SIGNING_KEY line that doesn't start with SITE_REQUEST_SIGNING_KEY=, as an indented one, one after export, or one with a space or a colon after the name doesn't, so status.sh can't read it, while Compose reads it its own way:"
+    local oneline="Write it again on one line of its own that starts with SITE_REQUEST_SIGNING_KEY=, as 64 hexadecimal digits in small letters with nothing around them, or empty it there, which turns the website's requests off, and delete every other line for it, then recreate the bot: docker compose up -d --no-build --no-deps --force-recreate bot."
+    sed -i "s/^SITE_REQUEST_SIGNING_KEY=.*/export SITE_REQUEST_SIGNING_KEY=$site1/" "$home/bot.env"
+    compose_read "$site1"
+    sited shape-export "a site key after export" "$shape $takes $oneline"
+    ! said "Recreate it" || problem "--check offered the bot's recreate alone for a site key after export, which Compose reads again as it is" "$(cat "$last")"
+    in_home look-shape 60 ./status.sh
+    expect_said "Site request key: $shape $takes" "the plain look with a site key after export"
+    ! said "$site1" || problem "the plain look printed the site key"
+    # The server's key so written, indented: the bot holds one key as both, which shows, with the server's key rotated first
+    sed -i "s/^export SITE_REQUEST_SIGNING_KEY=.*/  SITE_REQUEST_SIGNING_KEY=$req1/" "$home/bot.env"
+    compose_read "$req1"
+    sited shape-same "the server's key on an indented line" "$shape $same $rotate $oneline"
+    # A cut-off that emptied a line of its own above one after export, which Compose still reads: the bot keeps the key
+    sed -i "s/^  SITE_REQUEST_SIGNING_KEY=.*/SITE_REQUEST_SIGNING_KEY=\nexport SITE_REQUEST_SIGNING_KEY=$site1/" "$home/bot.env"
+    compose_read "$site1"
+    sited shape-under "an emptied line above one after export" "$shape $takes $oneline"
+    ! said "Recreate it" || problem "--check offered the bot's recreate alone for an emptied line above one after export" "$(cat "$last")"
+    sed -i '/^export SITE_REQUEST_SIGNING_KEY=/d' "$home/bot.env"
+    # The same with the key on a line below, indented by a no-break space, as a line pasted from a web page may be:
+    # Compose skips any space before the name, and [[:space:]] doesn't match this one, so status.sh reads each byte
+    # outside printable ASCII as a space
+    local nbsp=$'\xc2\xa0'
+    printf '%sSITE_REQUEST_SIGNING_KEY=%s\n' "$nbsp" "$site1" >> "$home/bot.env"
+    compose_read "$site1"
+    sited shape-nbsp "an emptied line above one indented by a no-break space" "$shape $takes $oneline"
+    ! said "Recreate it" || problem "--check offered the bot's recreate alone for a line indented by a no-break space" "$(cat "$last")"
+    sed -i "/^${nbsp}SITE_REQUEST_SIGNING_KEY=/d" "$home/bot.env"
+
+    # The server's key held twice; after a leak, the rotation alone would leave it valid as the website's
+    sed -i "s/^SITE_REQUEST_SIGNING_KEY=.*/SITE_REQUEST_SIGNING_KEY=$req1/" "$home/bot.env"
+    containers_made_now
+    sited same "the server's key as the website's" "bot.env's SITE_REQUEST_SIGNING_KEY is the same key as its REQUEST_SIGNING_KEY, so the bot can't tell the website's requests from the dashboard's and request.sh's, and neither can be cut off alone. Run ./setup-dashboard.sh --no-questions --rotate-request-key, which gives the dashboard and request.sh a key of their own and recreates both apps. If that key may have leaked, then also empty this line and recreate the bot, as README.txt's entry for the website's key says: the rotation alone leaves it valid as the website's."
+    in_home look-same 60 ./status.sh
+    expect_said "Site request key: bot.env's SITE_REQUEST_SIGNING_KEY is the same key as its REQUEST_SIGNING_KEY" "the plain look with the server's key held twice"
+
+    # With no dashboard.env, as once the dashboard is taken away, the website's key is still checked
+    rm -f "$home/dashboard.env"
+    in_home no-dashboard 60 ./status.sh --check
+    expect_exit 1 "--check with the server's key held twice and no dashboard.env"
+    expect_said "bot.env's SITE_REQUEST_SIGNING_KEY is the same key as its REQUEST_SIGNING_KEY" "--check with no dashboard.env"
+    sed -i "s/^SITE_REQUEST_SIGNING_KEY=.*/SITE_REQUEST_SIGNING_KEY=$site1/" "$home/bot.env"
+    in_home no-dashboard-before 60 ./status.sh --check
+    expect_said "The bot runs with another SITE_REQUEST_SIGNING_KEY than bot.env holds" "--check with no dashboard.env and the bot on another site key"
+    ! said "$site1" && ! said "$req1" || problem "--check with no dashboard.env printed a key"
+
+    # request.sh signs with the server's key, so the website's never stops it
+    ! grep -q 'site_key_problems\|SITE_REQUEST_SIGNING_KEY' /repo/deploy/request.sh || problem "request.sh looks at the website's request-signing key"
+    verdict
+}
+
 case_70() {
     begin 70 "request.sh: the one-off runs the dashboard's image with its settings and the text by name only, never in its arguments, a text that starts with -- included, without the image's health check, under 900 seconds, removed before and after; its lines show; one history line with the request's state; the exit code for each way a request ends, one that never ends included; --list runs without a setting, under a name of its own"
     local expected fake word code
@@ -5072,9 +5218,11 @@ case_21() {
 }
 
 case_22() {
-    begin 22 "fill-secrets.sh: Enter keeps bot.env byte for byte; \$ and ' #' are refused three times; a new value is written 600 by rename with every other line in its place; a deploy meanwhile is refused for the lock; no value in the transcript, logs or calls; it ends with the recreate command"
+    begin 22 "fill-secrets.sh: Enter keeps bot.env byte for byte; \$ and ' #' are refused three times; a new value is written 600 by rename with every other line in its place, the website's request-signing key included; a deploy meanwhile is refused for the lock; no value in the transcript, logs or calls; it ends with the recreate command"
     local sum inode bg n
     restore deployed
+    # The website's key, which the bot's container gets from bot.env as it gets the server's, after every other line
+    printf 'SITE_REQUEST_SIGNING_KEY=%s\n' "$site1" >> "$home/bot.env"
     cp -p "$home/bot.env" /tmp/mbtest-bot.env.before
     sum=$(sha256sum < "$home/bot.env")
     inode=$(stat -c %i "$home/bot.env")
@@ -5121,6 +5269,8 @@ case_22() {
     [ "$(sed -n 5p "$home/bot.env")" = "WEBHOOKCHANNEL=222222222222222222" ] && [ "$(sed -n 7p "$home/bot.env")" = "STEAMUSER_NAME=mbtest_user_two" ] \
         || problem "the new values aren't on their lines" "$(cut -d= -f1 "$home/bot.env")"
     [ "$(sed '5d;7d' "$home/bot.env")" = "$(sed '5d;7d' /tmp/mbtest-bot.env.before)" ] || problem "other lines of bot.env moved or changed"
+    [ "$(tail -n 1 "$home/bot.env")" = "SITE_REQUEST_SIGNING_KEY=$site1" ] || problem "the website's request-signing key isn't the last line of bot.env any more"
+    ! grep -rqF -- "$site1" "$out" "$home/logs" "$calls" || problem "the website's request-signing key is in an output, a log or a call"
     expect_said "docker compose up -d --no-build --no-deps --force-recreate bot" "fill-secrets with new values"
     ! said "222222222222222222" || problem "a typed value is in the transcript"
     ! said "mbtest_user_two" || problem "a typed value is in the transcript"

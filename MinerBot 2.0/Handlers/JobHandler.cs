@@ -9,7 +9,7 @@ using MinerBot_2._0.Status;
 
 namespace MinerBot_2._0.Handlers
 {
-    // How a run asked for from the dashboard went, as far as JobHandler knows when the request stops waiting: not started,
+    // How a run a request asked for went, as far as JobHandler knows when the request stops waiting: not started,
     // because the jobs aren't found yet or a run of that job is under way, or ok, failed or still running, after Took. Detail
     // is the job's own detail, or its failure's.
     public enum RunNowState
@@ -29,7 +29,7 @@ namespace MinerBot_2._0.Handlers
         private readonly IServiceProvider _service;
         private List<Job>? _jobs;
 
-        // Each job's runs and next run, which the schedule's loop and a request from the dashboard both use
+        // Each job's runs and next run, which the schedule's loop and a request both use
         private readonly object gate = new();
         private volatile bool startFailed;
 
@@ -93,9 +93,9 @@ namespace MinerBot_2._0.Handlers
         // A run that has started, with its number in the bot's history, when it started and how long it has run
         private sealed record Started(Task<string?> Run, uint Seq, DateTime StartedAt, System.Diagnostics.Stopwatch Timer);
 
-        // Starts a run of the job, unless one is under way, under the lock, so the schedule and a request from the dashboard
-        // never run one job twice at once: two runs of the notification job would share its state, and could post the same
-        // thing twice. Different jobs may run at once, since they share nothing.
+        // Starts a run of the job, unless one is under way, under the lock, so the schedule and a request never run one job
+        // twice at once: two runs of the notification job would share its state, and could post the same thing twice.
+        // Different jobs may run at once, since they share nothing.
         private Started? TryStart(Job job, ulong? request)
         {
             lock (gate)
@@ -142,9 +142,9 @@ namespace MinerBot_2._0.Handlers
                 return job.Running is { IsCompleted: false } && job.RunningSince is { } since && Clock.GetUtcNow() - since < JobTimeLimit;
         }
 
-        // For a request from the dashboard: starts the job now, beside its schedule, unless a run of it is under way, and
-        // waits up to the time given for the run to end. The run is recorded as any run is, its detail naming the request,
-        // and its end is recorded after the wait too. A scheduled run that comes due meanwhile is skipped.
+        // For a request: starts the job now, beside its schedule, unless a run of it is under way, and waits up to the time
+        // given for the run to end. The run is recorded as any run is, its detail naming the request, and its end is
+        // recorded after the wait too. A scheduled run that comes due meanwhile is skipped.
         public Task<RunNowResult> RunNowAsync(string jobName, ulong request, TimeSpan wait, CancellationToken stop) =>
             Find(jobName) is { } job ? RunNowAsync(job, request, wait, stop) : Task.FromResult(new RunNowResult(RunNowState.NotFound));
 
@@ -153,7 +153,7 @@ namespace MinerBot_2._0.Handlers
             if (TryStart(job, request) is not { } started)
                 return new RunNowResult(RunNowState.AlreadyRunning);
 
-            _logger.LogInformation("Running Job {jobDeclareType}.{jobName} now, as dashboard request {request} asked", job.DeclaringType.Name, job.Name, request);
+            _logger.LogInformation("Running Job {jobDeclareType}.{jobName} now, as request {request} asked", job.DeclaringType.Name, job.Name, request);
 
             var recording = RunJobAsync(job, started, request, stop);
 
@@ -168,7 +168,7 @@ namespace MinerBot_2._0.Handlers
         }
 
         // Each run is recorded for the bot's history: ok, failed, or cut off and then its end. A run that the bot's stop
-        // interrupts isn't, because bot.stopping already says why it ended. A run asked for from the dashboard says so first.
+        // interrupts isn't, because bot.stopping already says why it ended. A run a request asked for says so first.
         private async Task<RunNowResult> RunJobAsync(Job job, Started started, ulong? request, CancellationToken cancellationToken)
         {
             var recorder = Recorder;
@@ -338,7 +338,7 @@ namespace MinerBot_2._0.Handlers
                     if (started == null)
                     {
                         _logger.LogWarning(requested
-                            ? "{jobDeclareType}.{jobName} is still running from a run asked for from the dashboard, so this run is skipped"
+                            ? "{jobDeclareType}.{jobName} is still running from a run a request asked for, so this run is skipped"
                             : "{jobDeclareType}.{jobName} is still running from a run that was cut off, so this run is skipped",
                             job.DeclaringType.Name, job.Name);
 
@@ -353,7 +353,7 @@ namespace MinerBot_2._0.Handlers
                                 started_at = now,
                                 ended_at = now,
                                 result = JobResult.Skipped,
-                                detail = requested ? "the run asked for from the dashboard still runs" : "the run that was cut off still runs"
+                                detail = requested ? "the run a request asked for still runs" : "the run that was cut off still runs"
                             }, job.Details.Cron, nextRun.UtcDateTime);
                         }
 

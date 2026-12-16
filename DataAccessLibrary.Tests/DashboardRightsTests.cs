@@ -701,8 +701,9 @@ namespace DataAccessLibrary.Tests
             { "change guild_daily", $"UPDATE {Bot}.guild_daily SET member_count = 1 WHERE 1 = 0" },
             { "delete from guild_daily", $"DELETE FROM {Bot}.guild_daily WHERE 1 = 0" },
             // The requests to the bot, which this login adds by naming only the columns the dashboard fills in, and reads back,
-            // but never changes or deletes: no request starts done, taken by a run, at a time that would use up a limit, or with
-            // an ID of its own. The bot's settings only change through requests.
+            // but never changes or deletes: no request starts done, taken by a run, at a time that would use up a limit, with
+            // an ID of its own, or naming the key that verified it, which only the bot records. The bot's settings only change
+            // through requests.
             { "change a request", $"UPDATE {Bot}.bot_commands SET state = 'done' WHERE 1 = 0" },
             { "delete a request", $"DELETE FROM {Bot}.bot_commands WHERE 1 = 0" },
             { "truncate the requests", $"TRUNCATE TABLE {Bot}.bot_commands" },
@@ -712,6 +713,8 @@ namespace DataAccessLibrary.Tests
             { "add a request with its result", $"INSERT INTO {Bot}.bot_commands ({RequestColumns}, result) VALUES ({RequestValues}, 'Done')" },
             { "add a request taken at a time", $"INSERT INTO {Bot}.bot_commands ({RequestColumns}, claimed_at) VALUES ({RequestValues}, NOW(3))" },
             { "add a request with its ID", $"INSERT INTO {Bot}.bot_commands (id, {RequestColumns}) VALUES (9999, {RequestValues})" },
+            { "add a request naming the key that verified it", $"INSERT INTO {Bot}.bot_commands ({RequestColumns}, signed_with) VALUES ({RequestValues}, 'site')" },
+            { "change the key that verified a request", $"UPDATE {Bot}.bot_commands SET signed_with = 'server' WHERE 1 = 0" },
             { "add the bot's settings", $"INSERT INTO {Bot}.bot_settings (id, posts_paused, updated_at) VALUES (1, 1, NOW(3))" },
             { "change the bot's settings", $"UPDATE {Bot}.bot_settings SET posts_paused = 1 WHERE 1 = 0" },
             { "delete the bot's settings", $"DELETE FROM {Bot}.bot_settings WHERE 1 = 0" },
@@ -898,8 +901,8 @@ namespace DataAccessLibrary.Tests
                     ("RetentionData.DeleteEvents", () => retention.DeleteEvents(Noon, 1)),
                     ("RetentionData.DeleteSamples", () => retention.DeleteSamples(day, 1)),
                     ("RetentionData.DeleteRequests", () => retention.DeleteRequests(Noon, 10)),
-                    ("BotRequestData.Decide", () => requests.Decide(1, 1, RequestStates.Refused, "Refused", Noon)),
-                    ("BotRequestData.Claim", () => requests.Claim(1, 1, Noon)),
+                    ("BotRequestData.Decide", () => requests.Decide(1, 1, RequestStates.Refused, "Refused", Noon, null)),
+                    ("BotRequestData.Claim", () => requests.Claim(1, 1, Noon, RequestSigners.Server)),
                     ("BotRequestData.Finish", () => requests.Finish(2, 7, RequestStates.Done, "Done", 1, Noon)),
                     ("BotRequestData.SetDm", () => requests.SetDm(2, RequestDmStates.Sent)),
                     ("BotRequestData.SweepOtherRuns", () => requests.SweepOtherRuns(1, Noon, "Unknown", Noon)),
@@ -967,8 +970,8 @@ namespace DataAccessLibrary.Tests
                     Assert.Equal(0, (await db.RootQueryAsync<long>($"SELECT COUNT(*) FROM {table}")).Single());
 
                 // Both requests are as they were, and so is the record of the bot's posts
-                Assert.Equal([(1UL, (string?)null, (string?)null), (2UL, "running", (string?)null)],
-                    await db.RootQueryAsync<(ulong, string?, string?)>($"SELECT id, state, dm_state FROM {MariaDbFixture.RequestTable} ORDER BY id"));
+                Assert.Equal([(1UL, (string?)null, (string?)null, (string?)null), (2UL, "running", (string?)null, (string?)null)],
+                    await db.RootQueryAsync<(ulong, string?, string?, string?)>($"SELECT id, state, dm_state, signed_with FROM {MariaDbFixture.RequestTable} ORDER BY id"));
                 Assert.Equal(before, await PostingRowsAsync(db));
             });
         }

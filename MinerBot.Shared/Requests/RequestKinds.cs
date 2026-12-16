@@ -43,6 +43,19 @@ namespace MinerBot.Shared.Requests
         public static bool IsKnown(string? dm) => dm is Sent or Failed;
     }
 
+    // Which of the bot's two keys verified a request's signature, in bot_commands.signed_with, which only the bot writes:
+    // the server's, which the dashboard and request.sh sign with, or the site's, which the website signs with. The owner's
+    // messages name it, so a leaked key can be told by its requests and cut off alone.
+    public static class RequestSigners
+    {
+        public const string Server = "server";
+        public const string Site = "site";
+
+        public static IReadOnlyList<string> All { get; } = [Server, Site];
+
+        public static bool IsKnown(string? signer) => signer is Server or Site;
+    }
+
     // The one text a kind of request takes, if any, which RequestRules checks
     public enum RequestArgument
     {

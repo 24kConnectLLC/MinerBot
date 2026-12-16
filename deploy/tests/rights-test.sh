@@ -9,9 +9,10 @@
 # MariaDB runs in a throwaway container without a network, with latin1 as the server's default character set and root
 # reached through /root/.my.cnf, as on the server. It gets the website's three tables from
 # docs/schema/wordpress-tables.sql and MinerBot's migrations, DataAccessLibrary/Migrations/0001_core.sql,
-# 0002_bot_status.sql, 0003_guilds.sql, 0004_bot_requests.sql and 0005_posting.sql, with schema_version as the
-# migration runner makes it, under the test names website_db and minerbot_db, since the file gives rights on tables from
-# each. The checks compare the dashboard's login with a login they give the file's rights themselves, without common.sh.
+# 0002_bot_status.sql, 0003_guilds.sql, 0004_bot_requests.sql, 0005_posting.sql and 0006_request_signer.sql, with
+# schema_version as the migration runner makes it, under the test names website_db and minerbot_db, since the file
+# gives rights on tables from each. The checks compare the dashboard's login with a login they give the file's rights
+# themselves, without common.sh.
 #
 # Run it from Git Bash or Linux: bash deploy/tests/rights-test.sh. It needs Docker. It prints one line per check, then
 # "N of M passed", and exits 1 if any check failed. Its container is named mbtest-rights-<its PID>, ends by itself after
@@ -211,13 +212,14 @@ forbidden_refused() {
     # The login may read the audit log, the armor and its review history, the blacklist, the bot's status, history and
     # servers, the servers' settings, the bot's requests and settings and the record of its posts, and save the servers'
     # switches, so these try what it may not: moving a ban to another account, changing an audit row, deleting history,
-    # changing an armor's name, deleting the bot's copy of a server's channels, changing a server's setting, writing how a
-    # request ended, pausing the bot's posts and deleting a server's switches, which only the bot does when it leaves
+    # changing an armor's name, deleting the bot's copy of a server's channels, changing a server's setting, writing how
+    # a request ended or which key verified it, pausing the bot's posts and deleting a server's switches, which only the
+    # bot does when it leaves
     for statement in "UPDATE $site.ihvph_blacklist SET steam_id = 1" "UPDATE $bot.audit_log SET outcome = 'x'" \
         "DELETE FROM $bot.armor_reviews" "UPDATE $site.ihvph_armor_styles SET ArmorName = 'x'" \
         "DELETE FROM $bot.guild_channels" \
         "UPDATE $site.ihvph_discord_servers SET armor_channel_id = 1" "CREATE TABLE $bot.rights_check (a INT)" \
-        "SELECT * FROM mysql.user" "UPDATE $bot.bot_commands SET result = 'x'" \
+        "SELECT * FROM mysql.user" "UPDATE $bot.bot_commands SET result = 'x'" "UPDATE $bot.bot_commands SET signed_with = 'site'" \
         "INSERT INTO $bot.bot_settings (id, posts_paused, updated_at) VALUES (1, 1, NOW(3))" \
         "DELETE FROM $bot.guild_settings"; do
         out=$(as_login "$bot" "$statement")
@@ -232,8 +234,9 @@ forbidden_refused() {
 bot_columns_refused() {
     local out db=minerbot columns="request_key, kind, actor_id, actor_name, actor_role, created_at, expires_at, signature"
     # The dashboard adds a request by naming only the columns it fills in, which works. Naming one of the bot's columns,
-    # such as the state, is refused for that column (1143), and REPLACE, which deletes the row it replaces, for the table
-    # (1142): a request can't start done, or take a used request's place.
+    # such as the state or the key that verified it, is refused for that column (1143), and REPLACE, which deletes the
+    # row it replaces, for the table (1142): a request can't start done, name its own key, or take a used request's
+    # place. It reads the key's column back, empty.
     out=$(as_login "$db" "INSERT INTO $db.bot_commands ($columns) VALUES (REPEAT('a', 32), 'posts.pause', 1, 'x', 'owner', NOW(3), NOW(3), REPEAT('a', 32))") \
         || problem "the login couldn't add a request naming only the dashboard's columns" "$out"
     out=$(as_login "$db" "INSERT INTO $db.bot_commands ($columns, state) VALUES (REPEAT('b', 32), 'posts.pause', 1, 'x', 'owner', NOW(3), NOW(3), REPEAT('b', 32), 'done')")
@@ -241,11 +244,18 @@ bot_columns_refused() {
         *"ERROR 1143"*) ;;
         *) problem "an INSERT naming state wasn't refused for the column (1143)" "$out" ;;
     esac
+    out=$(as_login "$db" "INSERT INTO $db.bot_commands ($columns, signed_with) VALUES (REPEAT('d', 32), 'posts.pause', 1, 'x', 'owner', NOW(3), NOW(3), REPEAT('d', 32), 'site')")
+    case $out in
+        *"ERROR 1143"*) ;;
+        *) problem "an INSERT naming signed_with wasn't refused for the column (1143)" "$out" ;;
+    esac
     out=$(as_login "$db" "REPLACE INTO $db.bot_commands ($columns) VALUES (REPEAT('a', 32), 'posts.pause', 1, 'x', 'owner', NOW(3), NOW(3), REPEAT('c', 32))")
     case $out in
         *"ERROR 1142"*) ;;
         *) problem "REPLACE wasn't refused for the table (1142)" "$out" ;;
     esac
+    out=$(as_login "$db" "SELECT COUNT(*), SUM(signed_with IS NULL) FROM $db.bot_commands")
+    [ "$out" = $'1\t1' ] || problem "the login couldn't read back the key's column of its request, empty" "$out"
     out=$(sql "SELECT COUNT(*), SUM(state IS NOT NULL) FROM $db.bot_commands") || problem "root couldn't count the requests" "$out"
     [ "$out" = $'1\t0' ] || problem "the requests aren't exactly the one the dashboard's columns added, without a state" "$out"
 }
@@ -423,7 +433,7 @@ moved_login() {
             problem "the bot's login on $host doesn't have exactly the migrations' rights in minerbot" "$got"
         fi
     done
-    for migration in 0001_core 0002_bot_status 0003_guilds 0004_bot_requests 0005_posting; do
+    for migration in 0001_core 0002_bot_status 0003_guilds 0004_bot_requests 0005_posting 0006_request_signer; do
         out=$(tr -d '\r' < "/work/$migration.sql" | timeout -k 5 60 mariadb --defaults-file=/tmp/bot.cnf minerbot 2>&1) \
             || problem "the migration $migration didn't run with the bot's login" "$out"
     done
@@ -480,7 +490,7 @@ inside_container() {
         || stop "Couldn't make the databases: $out"
     out=$(tr -d '\r' < /work/wordpress-tables.sql | timeout -k 5 60 mariadb "$site" 2>&1) \
         || stop "Couldn't make the website's tables: $out"
-    for migration in 0001_core 0002_bot_status 0003_guilds 0004_bot_requests 0005_posting; do
+    for migration in 0001_core 0002_bot_status 0003_guilds 0004_bot_requests 0005_posting 0006_request_signer; do
         out=$(tr -d '\r' < "/work/$migration.sql" | timeout -k 5 60 mariadb "$bot" 2>&1) \
             || stop "Couldn't run MinerBot's migration $migration: $out"
     done
@@ -523,7 +533,7 @@ inside_container() {
     audit_adds || true
     verdict "5. Audit rows can be added."
     forbidden_refused || true
-    verdict "6. Eleven forbidden statements are refused."
+    verdict "6. Twelve forbidden statements are refused."
     statement_time || true
     verdict "7. @@max_statement_time is 20 in the login's sessions."
     proxy_caught || true
@@ -555,7 +565,7 @@ inside_container() {
     moved_rights || true
     verdict "21. apply_rights with server.conf naming minerbot gives the dashboard's login exactly the file's rights there and none on the old database."
     bot_columns_refused || true
-    verdict "22. The dashboard can't write the bot's columns: it adds a request naming only its own, an INSERT naming state gets 1143, and REPLACE gets 1142."
+    verdict "22. The dashboard can't write the bot's columns: it adds a request naming only its own, an INSERT naming state or signed_with gets 1143, REPLACE gets 1142, and it reads signed_with back, empty."
 
     echo "$passed of $checks passed"
     if [ "$made" != "$checks" ]; then
@@ -602,7 +612,8 @@ on_host() {
     echo "Checking apply_rights in deploy/common.sh, with the real rights files, against $image"
     for file in deploy/common.sh deploy/dashboard-rights.sql deploy/rights-list.sql docs/schema/wordpress-tables.sql \
         DataAccessLibrary/Migrations/0001_core.sql DataAccessLibrary/Migrations/0002_bot_status.sql DataAccessLibrary/Migrations/0003_guilds.sql \
-        DataAccessLibrary/Migrations/0004_bot_requests.sql DataAccessLibrary/Migrations/0005_posting.sql; do
+        DataAccessLibrary/Migrations/0004_bot_requests.sql DataAccessLibrary/Migrations/0005_posting.sql \
+        DataAccessLibrary/Migrations/0006_request_signer.sql; do
         [ -f "$repo/$file" ] || stop "There's no file at $repo/$file."
     done
     timeout -k 10 30 docker version > /dev/null 2>&1 || stop "Docker isn't running, or doesn't answer."
@@ -626,6 +637,7 @@ on_host() {
     copy_in "$repo/DataAccessLibrary/Migrations/0003_guilds.sql" /work/0003_guilds.sql
     copy_in "$repo/DataAccessLibrary/Migrations/0004_bot_requests.sql" /work/0004_bot_requests.sql
     copy_in "$repo/DataAccessLibrary/Migrations/0005_posting.sql" /work/0005_posting.sql
+    copy_in "$repo/DataAccessLibrary/Migrations/0006_request_signer.sql" /work/0006_request_signer.sql
     echo "The real common.sh and rights files are in /opt/minerbot in $name."
 
     # The checks print their own lines and count. This counts the ok lines as well, for when the limit stops them.

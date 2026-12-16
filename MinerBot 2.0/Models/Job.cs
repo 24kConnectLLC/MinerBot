@@ -11,8 +11,8 @@ namespace MinerBot_2._0.Models
         public Type DeclaringType { get; set; }
         public DateTimeOffset NextRun { get; set; }
 
-        // The last run, which can still be going after it was cut off, or while one asked for from the dashboard runs beside
-        // the schedule, whether it was asked for, and when it started, by the bot's clock. JobHandler's lock guards them.
+        // The last run, which can still be going after it was cut off, or while one a request asked for runs beside the
+        // schedule, whether it was asked for, and when it started, by the bot's clock. JobHandler's lock guards them.
         public Task? Running { get; set; }
         public bool Requested { get; set; }
         public DateTimeOffset? RunningSince { get; set; }

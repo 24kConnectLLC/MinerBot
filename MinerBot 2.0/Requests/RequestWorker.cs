@@ -6,24 +6,28 @@ using MinerBot_2._0.Services;
 using MinerBot_2._0.Status;
 using MySql.Data.MySqlClient;
 using System.Runtime.ExceptionServices;
+using System.Security.Cryptography;
 
 namespace MinerBot_2._0.Requests
 {
-    // Takes the dashboard's signed requests from MinerBot's database every 3 seconds, one at a time, in the order they came.
-    // A request is checked against the request-signing key, the fixed list, its expiry and its kind's limit, counted from
-    // the table, then its kind's own conditions, and only then taken, with a conditional UPDATE only one call can win, so
-    // it's acted on at most once. Its result goes back to its row in the bot's own words, and the owner gets a direct
-    // message after each Owner-level one. Requests act only while the bot is up on Discord, so every message to the owner
-    // can go, apart from a restart, which is the remedy for a bot stuck off it. Each row is handled on its own: one that
-    // can't be read is refused by its ID, and the rest go on. A failure of MinerBot's database ends the tick and waits 30
-    // seconds, then twice as long each time, up to 5 minutes, as the status writer does, with one warning when the failures
-    // start and one line when they end. Without BotConnection it does nothing, and posts are never paused. Without a usable
-    // key it refuses every request, saying why, and still reads the pause and the status text. Nothing leaves its loop,
-    // because an exception there would stop the whole bot.
+    // Takes the signed requests of the dashboard, request.sh and the website from MinerBot's database every 3 seconds, one
+    // at a time, in the order they came. A request is checked against the bot's two request-signing keys, the fixed list,
+    // its expiry and its kind's limit, counted from the table, then its kind's own conditions, and only then taken, with a
+    // conditional UPDATE only one call can win, so it's acted on at most once. The key that verified it goes on its row
+    // with the verdict, and into the owner's messages. Its result goes back to its row in the bot's own words, and the
+    // owner gets a direct message after each Owner-level one. Requests act only while the bot is up on Discord, so every
+    // message to the owner can go, apart from a restart, which is the remedy for a bot stuck off it. Each row is handled on
+    // its own: one that can't be read is refused by its ID, and the rest go on. A failure of MinerBot's database ends the
+    // tick and waits 30 seconds, then twice as long each time, up to 5 minutes, as the status writer does, with one warning
+    // when the failures start and one line when they end. Without BotConnection it does nothing, and posts are never
+    // paused. Without either key it refuses every request, saying why, and still reads the pause and the status text.
+    // Nothing leaves its loop, because an exception there would stop the whole bot.
     public sealed class RequestWorker : BackgroundService
     {
-        // bot.env's name for the key, which setup-dashboard.sh writes
+        // bot.env's names for the keys: the server's, which setup-dashboard.sh writes and the dashboard and request.sh sign
+        // with, and the site's, which the website signs with. The site's came later, so empty means off, by the settings rule.
         public const string KeySetting = "REQUEST_SIGNING_KEY";
+        public const string SiteKeySetting = "SITE_REQUEST_SIGNING_KEY";
 
         static readonly TimeSpan FirstRetry = TimeSpan.FromSeconds(30);
         static readonly TimeSpan LongestRetry = TimeSpan.FromMinutes(5);
@@ -70,15 +74,20 @@ namespace MinerBot_2._0.Requests
         readonly ILogger<RequestWorker> _logger;
         readonly FailureLog _failures;
 
-        // Why nothing runs, or null when BotConnection can be used, and the key, or null with why it can't be used
-        readonly string? _unusable, _keyProblem;
-        readonly byte[]? _key;
+        // Why nothing runs, or null when BotConnection can be used; the keys, each null when it can't be used, with why, and
+        // whether the site's was set at all; and whether the two are one key, which can't tell the website from the server
+        readonly string? _unusable, _serverKeyProblem, _siteKeyProblem;
+        readonly bool _siteKeySet, _sameKeys;
+        readonly RequestKeys _keys;
 
         // The requests this run took whose results aren't written yet, the one being acted on, and the keys it took, so a
         // row deleted and written again is refused
         readonly HashSet<ulong> started = new();
         readonly Dictionary<string, DateTime> used = new(StringComparer.Ordinal);
         ulong? inFlight;
+
+        // The key that verified the row being handled, once its signature passed, for a refusal when its handling throws
+        string? verifiedBy;
 
         // Results and message states that MinerBot's database didn't take, in the order they came, written at each tick's
         // start. A message that outlasted its wait adds its state from another thread.
@@ -93,7 +102,7 @@ namespace MinerBot_2._0.Requests
         DateTimeOffset? failingSince;
         DateTimeOffset retryAt;
         TimeSpan retryDelay;
-        bool settingsRead, swept, untoldTold, offRecorded;
+        bool settingsRead, swept, untoldTold, keysTold;
 
         // Until when every tick reads the settings, after a change that didn't end done, and the stored status text the log
         // last said breaks the rules, so it says so once rather than at each read
@@ -117,9 +126,15 @@ namespace MinerBot_2._0.Requests
             _failures = new FailureLog(logger);
             _unusable = StatusWriter.BotConnectionProblem(configuration);
 
-            // Never throws, and never quotes the value
-            _keyProblem = RequestSigning.KeyProblem(configuration[KeySetting]);
-            _key = RequestSigning.ParseKey(configuration[KeySetting]);
+            // Never throws, and never quotes a value
+            var server = configuration[KeySetting];
+            var site = configuration[SiteKeySetting];
+
+            _serverKeyProblem = RequestSigning.KeyProblem(server);
+            _siteKeyProblem = RequestSigning.KeyProblem(site);
+            _siteKeySet = !string.IsNullOrEmpty(site);
+            _keys = new RequestKeys(RequestSigning.ParseKey(server), RequestSigning.ParseKey(site));
+            _sameKeys = _keys is { Server: { } serverKey, Site: { } siteKey } && CryptographicOperations.FixedTimeEquals(serverKey, siteKey);
         }
 
         ulong RunId => _recorder.RunId;
@@ -131,7 +146,7 @@ namespace MinerBot_2._0.Requests
             // The status writer has warned about it already
             if (_unusable != null)
             {
-                _logger.LogInformation("ConnectionStrings:BotConnection {Problem}, so the bot takes no requests from the dashboard, and its posts are never paused", _unusable);
+                _logger.LogInformation("ConnectionStrings:BotConnection {Problem}, so the bot takes no requests, and its posts are never paused", _unusable);
                 return;
             }
 
@@ -158,12 +173,10 @@ namespace MinerBot_2._0.Requests
         // One tick: everything that's due, unless an earlier failure's wait isn't over
         internal async Task TickAsync(CancellationToken stop)
         {
-            if (_keyProblem != null && !offRecorded)
+            if (!keysTold)
             {
-                offRecorded = true;
-                _logger.LogWarning("{Setting} {Problem}, so the bot acts on no request from the dashboard and refuses each one, saying why. Run ./setup-dashboard.sh --no-questions on the server.",
-                    KeySetting, _keyProblem);
-                _recorder.Record(BotEvents.RequestsOff, RequestTexts.RequestsOff(_keyProblem));
+                keysTold = true;
+                TellKeyProblems();
             }
 
             var now = _clock.GetUtcNow();
@@ -186,6 +199,27 @@ namespace MinerBot_2._0.Requests
             }
 
             Succeeded();
+        }
+
+        // Once a run: each key that can't be used, by its setting's name and never its value, and requests.off for Admins when
+        // the bot has neither. An empty site key is off, which isn't a problem.
+        void TellKeyProblems()
+        {
+            if (_serverKeyProblem != null)
+                _logger.LogWarning(_keys.Any
+                        ? "{Setting} {Problem}, so the bot refuses every request signed with the server's key, which the dashboard and request.sh sign with, and takes the website's. Run ./setup-dashboard.sh --no-questions on the server."
+                        : "{Setting} {Problem}, so the bot acts on no request and refuses each one, saying why. Run ./setup-dashboard.sh --no-questions on the server.",
+                    KeySetting, _serverKeyProblem);
+
+            if (_siteKeySet && _siteKeyProblem != null)
+                _logger.LogWarning("{Setting} {Problem}, so the bot refuses every request the website signs.", SiteKeySetting, _siteKeyProblem);
+
+            if (_sameKeys)
+                _logger.LogWarning("{Site} is the same key as {Server}, so the bot can't tell the website's requests from the server's, and records each as signed with the server's key. ./status.sh --check reports it.",
+                    SiteKeySetting, KeySetting);
+
+            if (!_keys.Any)
+                _recorder.Record(BotEvents.RequestsOff, RequestTexts.RequestsOff(_serverKeyProblem!, _siteKeyProblem!));
         }
 
         async Task WorkAsync(CancellationToken stop)
@@ -217,7 +251,7 @@ namespace MinerBot_2._0.Requests
             if (up && !untoldTold)
             {
                 foreach (var row in await _data.ListUntoldRestarts(RunId, now - UntoldRestartsWithin))
-                    await TellOwnerAsync(row.id, RequestTexts.ToldAfterRestart(row), RequestTexts.ToldAfterRestartRecord(row.id), MessageLimit, stop);
+                    await TellOwnerAsync(row.id, RequestTexts.ToldAfterRestart(row, _sameKeys), RequestTexts.ToldAfterRestartRecord(row.id), MessageLimit, stop);
 
                 untoldTold = true;
             }
@@ -251,7 +285,7 @@ namespace MinerBot_2._0.Requests
                 if (started.Contains(id))
                     await FinishAsync(id, RequestStates.Failed, result, null);
                 else
-                    await _data.Decide(id, RunId, RequestStates.Refused, result, Now());
+                    await _data.Decide(id, RunId, RequestStates.Refused, result, Now(), verifiedBy);
 
                 return true;
             }
@@ -260,6 +294,7 @@ namespace MinerBot_2._0.Requests
         async Task<bool> HandleAsync(ulong id, CancellationToken stop)
         {
             BotRequestRow? read;
+            verifiedBy = null;
 
             try
             {
@@ -291,32 +326,34 @@ namespace MinerBot_2._0.Requests
             if (row.state != null)
                 return true;
 
-            // 0 to 8
-            var verdict = RequestChecks.Check(row, _key, now, used.ContainsKey);
+            // 0 to 8, and the key that verified the row, once its signature passed, which every verdict from here records
+            var verdict = RequestChecks.Check(row, _keys, now, used.ContainsKey);
+            verifiedBy = verdict.SignedWith;
 
             if (!verdict.Accepted)
             {
-                if (await _data.Decide(id, RunId, verdict.State!, verdict.Result!, now) && verdict.Rejected is { } rejected)
+                if (await _data.Decide(id, RunId, verdict.State!, verdict.Result!, now, verdict.SignedWith) && verdict.Rejected is { } rejected)
                     await RejectedAsync(id, row.kind, rejected, now, stop);
 
                 return true;
             }
 
             var kind = verdict.Kind!;
+            var signer = verdict.SignedWith!;
 
             // 9. The limit, counted from the table, so a restart resets nothing
             var claims = await _data.CountClaims(kind.CountedWith, now - kind.Window, kind.PerServer ? row.guild_id : null);
 
             if (claims.count >= kind.Limit && claims.oldest is { } oldest)
             {
-                await RefuseAsync(row, RequestTexts.OverLimit(kind, claims.count, oldest), now);
+                await RefuseAsync(row, RequestTexts.OverLimit(kind, claims.count, oldest), now, signer);
                 return true;
             }
 
             // 10. The kind's own conditions
             if (_actions.Refusal(kind, row, now) is { } refusal)
             {
-                await RefuseAsync(row, refusal, now);
+                await RefuseAsync(row, refusal, now, signer);
                 return true;
             }
 
@@ -328,7 +365,7 @@ namespace MinerBot_2._0.Requests
             if (kind.Job != null && !_jobs.IsStarted)
             {
                 if (_jobs.StartFailed)
-                    await RefuseAsync(row, RequestTexts.JobsDidntStart, now);
+                    await RefuseAsync(row, RequestTexts.JobsDidntStart, now, signer);
 
                 return true;
             }
@@ -341,11 +378,14 @@ namespace MinerBot_2._0.Requests
 
             var claimedAt = Now();
 
-            if (!await _data.Claim(id, RunId, claimedAt))
+            if (!await _data.Claim(id, RunId, claimedAt, signer))
                 return true;
 
             started.Add(id);
             used[row.request_key] = claimedAt;
+
+            // The row as the claim left it, so the owner's messages about it name the key that verified it
+            row.signed_with = signer;
 
             if (kind.Word == RequestKinds.BotRestart)
                 return !await RestartAsync(row, kind, claimedAt, stop);
@@ -358,8 +398,8 @@ namespace MinerBot_2._0.Requests
             return settingsRead;
         }
 
-        // Refused without being taken, so it never counts against a limit
-        Task<bool> RefuseAsync(BotRequestRow row, string result, DateTime now) => _data.Decide(row.id, RunId, RequestStates.Refused, result, now);
+        // Refused without being taken, so it never counts against a limit, once its signature passed
+        Task<bool> RefuseAsync(BotRequestRow row, string result, DateTime now, string signer) => _data.Decide(row.id, RunId, RequestStates.Refused, result, now, signer);
 
         async Task<RequestOutcome> ActAsync(RequestKind kind, BotRequestRow row, CancellationToken stop)
         {
@@ -367,7 +407,7 @@ namespace MinerBot_2._0.Requests
 
             try
             {
-                return await _actions.ActAsync(kind, row, stop);
+                return await _actions.ActAsync(kind, row, _sameKeys, stop);
             }
             catch (Exception e) when (!(e is OperationCanceledException && stop.IsCancellationRequested))
             {
@@ -403,7 +443,7 @@ namespace MinerBot_2._0.Requests
             }
 
             if (kind.OwnerOnly)
-                await TellOwnerAsync(row.id, RequestTexts.OwnerMessage(kind, row, outcome.Result, outcome.Extra), RequestTexts.OwnerRecord(kind, row.id, outcome.State),
+                await TellOwnerAsync(row.id, RequestTexts.OwnerMessage(kind, row, outcome.Result, outcome.Extra, _sameKeys), RequestTexts.OwnerRecord(kind, row.id, outcome.State),
                     MessageLimit, stop);
             else if (outcome.Dm != null)
                 await SetDmAsync(row.id, outcome.Dm);
@@ -440,7 +480,7 @@ namespace MinerBot_2._0.Requests
             }
 
             if (_discord.Read().Up)
-                await TellOwnerAsync(row.id, RequestTexts.OwnerMessage(kind, row, RequestTexts.Restarting, null), RequestTexts.OwnerRecord(kind, row.id, RequestStates.Done),
+                await TellOwnerAsync(row.id, RequestTexts.OwnerMessage(kind, row, RequestTexts.Restarting, null, _sameKeys), RequestTexts.OwnerRecord(kind, row.id, RequestStates.Done),
                     RestartMessageLimit, stop);
 
             // A notification run the schedule started since the check would be cut in half by the stop, which doesn't wait for
@@ -448,7 +488,7 @@ namespace MinerBot_2._0.Requests
             while (_jobs.Runs(RequestActions.NotificationJob))
                 await Task.Delay(Interval, _clock, stop);
 
-            _logger.LogWarning("The bot restarts, as dashboard request {Id} asked", row.id);
+            _logger.LogWarning("The bot restarts, as request {Id} asked", row.id);
 
             // The same graceful stop as docker stop, and an exit code that a restart policy of on-failure also restarts
             Environment.ExitCode = 3;
@@ -516,22 +556,23 @@ namespace MinerBot_2._0.Requests
         void KeepDmWhenItEnds(ulong id, Task sending) =>
             _ = sending.ContinueWith(ended => KeepDm(id, ended.IsCompletedSuccessfully ? RequestDmStates.Sent : RequestDmStates.Failed), TaskScheduler.Default);
 
-        // A row MySql.Data can't read, such as one with a time of 0000-00-00, which the dashboard's code can't write: so it was
-        // written without the dashboard, and it's refused by its ID as a row in another form is, with that event and the
-        // owner's message. One line in the log a minute, which counts nothing, rather than one for each row. Never the
-        // exception's message, which can quote the row.
+        // A row MySql.Data can't read, such as one with a time of 0000-00-00, which no writer's code can write: so it was
+        // written without one, and it's refused by its ID as a row in another form is, with that event and the owner's
+        // message. It was never checked against a key, so it names none. One line in the log a minute, which counts
+        // nothing, rather than one for each row. Never the exception's message, which can quote the row.
         async Task UnreadableAsync(ulong id, Exception e, CancellationToken stop)
         {
             _failures.Log(e, "The request worker couldn't read a request");
 
             var now = Now();
 
-            if (await _data.Decide(id, RunId, RequestStates.Refused, RequestTexts.Unreadable(e.GetType().Name), now))
+            if (await _data.Decide(id, RunId, RequestStates.Refused, RequestTexts.Unreadable(e.GetType().Name), now, null))
                 await RejectedAsync(id, null, Rejection.Form, now, stop);
         }
 
-        // A row the checks say isn't one the dashboard signed for this bot: an event, the first of its reason in a minute at
-        // once and the rest of that minute in one, and for a form or a signature, a message to the owner at most once an hour
+        // A row the checks say isn't one signed for this bot, or one its signer and the bot don't agree on: an event, the first
+        // of its reason in a minute at once and the rest of that minute in one, and for a form or a signature, a message to
+        // the owner at most once an hour
         async Task RejectedAsync(ulong id, string? kind, Rejection reason, DateTime now, CancellationToken stop)
         {
             if (rejections.TryGetValue(reason, out var minute) && now - minute.Start < RejectionMinute)

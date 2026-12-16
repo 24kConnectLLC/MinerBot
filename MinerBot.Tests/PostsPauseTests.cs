@@ -634,7 +634,8 @@ namespace MinerBot.Tests
 
             const string Lost = "MinerBot's database didn't confirm the change: the call failed before its answer came. The bot reads it back and follows what it holds.";
             Assert.Equal((RequestStates.Unknown, Lost), (bot.Row(id).state, bot.Row(id).result));
-            Assert.Equal($"Pause posts, asked for on the MinerBot dashboard by `Owner` (Discord ID {SignedRequests.OwnerId}), request 1: {Lost} The reason given: `Maintenance`.",
+            Assert.Equal($"Pause posts, asked for on MinerBot's staff pages by `Owner` (Discord ID {SignedRequests.OwnerId}), request 1, signed with the server's key (the dashboard or "
+                + $"request.sh): {Lost} The reason given: `Maintenance`.",
                 Assert.Single(bot.Messages()));
             Assert.False(bot.Pause.Read().Paused);
 

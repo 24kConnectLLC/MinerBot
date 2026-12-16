@@ -154,9 +154,9 @@ namespace MinerBot.Tests
                 discord.Single("followup").Content);
         }
 
-        // The Owner can switch a kind off on MinerBot's dashboard, which /admin set_channels never changes: the server's admins
-        // see it beside its channel, since nothing is posted there. A kind with no channel is off whatever its switch, and
-        // announcements have no switch.
+        // The Owner can switch a kind off on MinerBot's staff pages, the dashboard or the website, which /admin set_channels
+        // never changes: the server's admins see it beside its channel, since nothing is posted there, in words true of
+        // either. A kind with no channel is off whatever its switch, and announcements have no switch.
         [Fact]
         public async Task ShowChannelsNamesASwitchedOffKind()
         {
@@ -169,7 +169,7 @@ namespace MinerBot.Tests
             Assert.Equal(["defer", "GetGuild", "followup"], discord.StepNames);
             Assert.Equal(
                 "This is where I post in this server:\n" +
-                $"- Armor styles: <#{FakeDiscord.ChannelId}>, switched off on MinerBot's dashboard, so nothing is posted there\n" +
+                $"- Armor styles: <#{FakeDiscord.ChannelId}>, switched off on MinerBot's staff pages, so nothing is posted there\n" +
                 "- Workshop maps: off\n" +
                 $"- Lobbies: <#{FakeDiscord.AnnouncementChannelId}>\n" +
                 "- Announcements: off\n" +
@@ -192,7 +192,7 @@ namespace MinerBot.Tests
                 "This is where I post in this server:\n" +
                 $"- Armor styles: <#{FakeDiscord.ChannelId}>\n" +
                 "- Workshop maps: off\n- Lobbies: off\n- Announcements: off\n" +
-                "I couldn't check the dashboard's switches just now, so a kind may be switched off there.\n" +
+                "I couldn't check the switches on MinerBot's staff pages just now, so a kind may be switched off there.\n" +
                 "Change these with /admin set_channels. Any kind you leave out there is turned off.",
                 discord.Single("followup").Content);
             Assert.Contains($"Couldn't read the switches of guild {FakeDiscord.GuildId} (TimeoutException)", discord.ConsoleText);
@@ -210,7 +210,7 @@ namespace MinerBot.Tests
             Assert.StartsWith(
                 "Saved. This is where I'll post in this server:\n" +
                 $"- Armor styles: <#{FakeDiscord.ChannelId}>\n- Workshop maps: off\n" +
-                $"- Lobbies: <#{FakeDiscord.ChannelId}>, switched off on MinerBot's dashboard, so nothing is posted there\n- Announcements: off\n",
+                $"- Lobbies: <#{FakeDiscord.ChannelId}>, switched off on MinerBot's staff pages, so nothing is posted there\n- Announcements: off\n",
                 discord.Single("followup").Content);
             Assert.Equal(Posts.Switches(FakeDiscord.GuildId, lobbies: false), Assert.Single(discord.Store.Switches));
         }

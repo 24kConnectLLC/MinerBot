@@ -5,8 +5,9 @@ using System.Text;
 
 namespace MinerBot_2._0.Requests
 {
-    // Why a row isn't one the dashboard signed for this bot, for its request.rejected event: the first of each reason in a
-    // minute is recorded at once, and the rest are counted into one event at the minute's end
+    // Why the bot refused a row as one not signed for it, or one its signer and the bot don't agree on, for its
+    // request.rejected event: the first of each reason in a minute is recorded at once, and the rest are counted into one
+    // event at the minute's end
     public enum Rejection
     {
         Form,
@@ -19,20 +20,25 @@ namespace MinerBot_2._0.Requests
     }
 
     // Every text the request worker writes, in one place, in the bot's own words: the results it writes back to each row,
-    // which the dashboard shows, the details of its events, which Admins read, and the owner's messages. A result or an
-    // event never holds the request's own text, a name, or a library's message. The only text from outside the bot goes in
-    // the owner's messages, in a code span, so Markdown and masked links in it show as they are. Times are UTC.
+    // which the dashboard and the website's bot pages show, the details of its events, which Admins read, and the owner's
+    // messages. Each is true whichever app wrote the request, the dashboard or the website, which these words call
+    // MinerBot's staff pages. request.sh runs the dashboard's request code on the server and signs with the server's key,
+    // as the dashboard does, so the owner's messages tell its requests apart only by who asked: request.sh on the server.
+    // A result or an event never holds the request's own text, a name, or a library's message. The only text from
+    // outside the bot goes in the owner's messages, in a code span, so Markdown and masked links in it show as they are.
+    // Times are UTC.
     internal static class RequestTexts
     {
         // The checks, in their order
 
-        // None, or one in another form: requests.off and the bot's log say which, and status.sh's line covers both
-        public const string NoKey = "The bot has no usable request-signing key, so it takes no requests. Run ./setup-dashboard.sh --no-questions on the server.";
+        // Neither key, or each in another form: requests.off and the bot's log say which, and so do status.sh's lines
+        public const string NoKey = "The bot has no usable request-signing key, so it takes no requests. ./status.sh --check on the server says why.";
 
-        public const string NotInForm = "This request isn't in the form the dashboard writes, so the bot didn't act on it.";
+        public const string NotInForm = "This request isn't in the form MinerBot's staff pages write, so the bot didn't act on it.";
 
-        public const string BadSignature = "This request's signature didn't match the bot's key, so the bot didn't act on it: the row was written or changed without "
-            + "the key, or the two apps hold different keys. ./status.sh --check on the server says which.";
+        // Checked against each key the bot holds, the server's and the site's, as the owner's message about it says
+        public const string BadSignature = "This request's signature didn't match a key the bot holds, so the bot didn't act on it: the row was written or changed "
+            + "without the key, or its writer and the bot hold different keys. ./status.sh --check on the server says which.";
 
         public const string AlreadyUsed = "This request was already used, so the bot didn't act on it again.";
 
@@ -165,7 +171,7 @@ namespace MinerBot_2._0.Requests
 
         public const string TestTitle = "MinerBot test message";
 
-        public const string TestDescription = "MinerBot can post in this channel. This test was sent from MinerBot's dashboard.";
+        public const string TestDescription = "MinerBot can post in this channel. This test was sent from MinerBot's staff pages.";
 
         public const string TestMessageSent = "Sent a test message.";
 
@@ -208,7 +214,7 @@ namespace MinerBot_2._0.Requests
             Text($"Discord didn't answer within {kind.ActionLimit.TotalSeconds:0} seconds, so the bot may or may not have left. The servers page shows which.");
 
         // The server's history, with the leave
-        public static string LeftOnRequest(ulong id) => Text($"left on dashboard request {id}");
+        public static string LeftOnRequest(ulong id) => Text($"left on request {id}");
 
         // bot.restart
 
@@ -231,11 +237,13 @@ namespace MinerBot_2._0.Requests
         public static string SigninUnanswered(RequestKind kind) =>
             Text($"The direct message to the owner didn't go within {kind.ActionLimit.TotalSeconds:0} seconds. It may still arrive.");
 
-        // The owner's messages: who asked, by the name the dashboard had for them, in a code span, and their Discord ID. What
-        // the bot's history keeps instead holds no name, no ID and no text, because Admins read it.
+        // The owner's messages: who asked, by the name the writer had for them, in a code span, their Discord ID, and the key
+        // that verified the request, so a request signed with a leaked key shows which key to cut off. sameKeys is the bot's
+        // own finding that it holds one key as both, when the server's can't say which wrote a request. What the bot's
+        // history keeps instead holds no name, no ID and no text, because Admins read it.
 
-        public static string OwnerMessage(RequestKind kind, BotRequestRow row, string result, string? extra) =>
-            Text($"{kind.Label}, asked for on the MinerBot dashboard by `{Name(row.actor_name)}` (Discord ID {row.actor_id}), request {row.id}: {result}{extra}");
+        public static string OwnerMessage(RequestKind kind, BotRequestRow row, string result, string? extra, bool sameKeys) =>
+            Text($"{kind.Label}, asked for on MinerBot's staff pages by `{Name(row.actor_name)}` (Discord ID {row.actor_id}), request {row.id}{SignedWith(row.signed_with, sameKeys)}: {result}{extra}");
 
         public static string OwnerRecord(RequestKind kind, ulong id, string state) => Text($"request {id}: {kind.Label}, {state}");
 
@@ -245,26 +253,41 @@ namespace MinerBot_2._0.Requests
 
         public static string ServerExtra(string? name, ulong guildId) => Text($" The server: `{CodeSpan(name, ServerNameLimit, "no name")}` (ID {guildId}).");
 
-        public static string ToldAfterRestart(BotRequestRow row) =>
-            Text($"MinerBot restarted, as `{Name(row.actor_name)}` (Discord ID {row.actor_id}) asked on the dashboard (request {row.id}), and is back. It couldn't tell you before it stopped.");
+        // An earlier run verified it, with the keys this run holds too: a restart on request keeps the bot's container. The
+        // key ends the sentence, as in the other messages, so nothing after it reads as said of the key.
+        public static string ToldAfterRestart(BotRequestRow row, bool sameKeys) =>
+            Text($"MinerBot restarted and is back, as `{Name(row.actor_name)}` (Discord ID {row.actor_id}) asked on MinerBot's staff pages (request {row.id}){SignedWith(row.signed_with, sameKeys)}. It couldn't tell you before it stopped.");
 
         public static string ToldAfterRestartRecord(ulong id) => Text($"request {id}: Restart the bot, told after the restart");
 
-        // The time is the request's own, the sign-in's, and there's no address: the request takes no text at all
-        public static string SigninMessage(BotRequestRow row) =>
-            Text($"Dashboard sign-in: `{Name(row.actor_name)}` (Discord ID {row.actor_id}) signed in as {(row.actor_role == RequestRoles.Owner ? "Owner" : "Admin")} at {row.created_at:HH:mm} UTC on {row.created_at:yyyy-MM-dd} (request {row.id}). If that wasn't them, take them off the lists with ./setup-dashboard.sh, which ends their sessions at their next click, and check the dashboard's audit log.");
+        // The time is the request's own, the sign-in's, and there's no address: the request takes no text at all. The words
+        // fit a sign-in to the dashboard and the website letting staff into its bot pages alike.
+        public static string SigninMessage(BotRequestRow row, bool sameKeys) =>
+            Text($"Staff access: `{Name(row.actor_name)}` (Discord ID {row.actor_id}) was let into MinerBot's staff pages as {(row.actor_role == RequestRoles.Owner ? "Owner" : "Admin")} at {row.created_at:HH:mm} UTC on {row.created_at:yyyy-MM-dd} (request {row.id}){SignedWith(row.signed_with, sameKeys)}. If that wasn't them, take away their access and check the bot audit log.");
 
-        public static string SigninRecord(ulong id) => Text($"request {id}: a dashboard sign-in");
+        public static string SigninRecord(ulong id) => Text($"request {id}: a sign-in to the staff pages");
 
-        // A row the dashboard didn't sign for this bot. One in another form, or one that can't be read, was never checked
-        // against the key, and a dashboard on another key still writes its form, so only a signature that doesn't match has
-        // two causes.
+        // Which key verified the request, as the owner's messages say it. Nothing for none, or for a word a later bot wrote.
+        // One key held as both verifies as the server's, and then the website may have signed it too, so the message names
+        // every writer rather than the dashboard and request.sh alone: after a leak of either copy, both must be cut off.
+        static string SignedWith(string? signer, bool sameKeys) => signer switch
+        {
+            RequestSigners.Site => ", signed with the site's key",
+            RequestSigners.Server when sameKeys => ", signed with the server's key, which is the site's key too (the dashboard, request.sh or the website)",
+            RequestSigners.Server => ", signed with the server's key (the dashboard or request.sh)",
+            _ => ""
+        };
+
+        // A row not signed for this bot. One in another form, or one that can't be read, was never checked against a key,
+        // and a writer on another key still writes the form, so only a signature that doesn't match has two causes: a writer
+        // without the key, or one on a key the bot doesn't hold or can't use, as BadSignature says, which is so after a key
+        // changed and the bot wasn't recreated, and also while one of the bot's two keys is empty or in another form.
         public static string RejectionMessage(ulong id, Rejection reason) => reason == Rejection.Form
-            ? Text($"MinerBot refused dashboard request {id}: it isn't in the form the dashboard writes, so something other than the dashboard wrote it. Further refusals within the hour aren't sent; the Bot page lists every one.")
-            : Text($"MinerBot refused dashboard request {id}: its signature didn't match the bot's key. Either something other than the dashboard wrote it, or the request key changed and the bot wasn't recreated. ./status.sh --check on the server says which. Further refusals within the hour aren't sent; the Bot page lists every one.");
+            ? Text($"MinerBot refused request {id}: it isn't in the form MinerBot's staff pages write, so something else wrote it. Further refusals within the hour aren't sent; the Bot page lists every one.")
+            : Text($"MinerBot refused request {id}: its signature didn't match a key the bot holds. Either something without the key wrote it, or its writer and the bot hold different keys, as when a key changed and the bot wasn't recreated. ./status.sh --check on the server says which. Further refusals within the hour aren't sent; the Bot page lists every one.");
 
         public static string RejectionRecord(ulong id, Rejection reason) =>
-            Text($"request {id}: refused, {(reason == Rejection.Form ? "not in the dashboard's form" : "its signature didn't match")}");
+            Text($"request {id}: refused, {(reason == Rejection.Form ? "not in the staff pages' form" : "its signature didn't match")}");
 
         // Events, with request numbers, and a kind only once the signature passed
 
@@ -274,7 +297,9 @@ namespace MinerBot_2._0.Requests
         public static string RejectedEvents(ulong first, ulong last, int count, Rejection reason) =>
             Text($"requests {first} to {last} refused: {Many(reason)} ({count} in one minute)");
 
-        public static string RequestsOff(string problem) => $"the request-signing key {problem}, so the bot acts on no request from the dashboard";
+        // Neither key can be used, in words that follow "it found that", with each key's problem and never its value
+        public static string RequestsOff(string serverProblem, string siteProblem) =>
+            $"neither request-signing key is usable (the server's {serverProblem}, and the site's {siteProblem}), so the bot acts on no request";
 
         public static string InterruptedEvent(ulong id, string kind) => Text($"request {id} ({kind}) was running when the bot stopped, so it may or may not have happened");
 
@@ -285,7 +310,7 @@ namespace MinerBot_2._0.Requests
 
         static string One(Rejection reason) => reason switch
         {
-            Rejection.Form => "it isn't in the form the dashboard writes",
+            Rejection.Form => "it isn't in the form MinerBot's staff pages write",
             Rejection.Signature => "its signature didn't match",
             Rejection.Kind => "its kind isn't on the bot's list",
             Rejection.Role => "its role may not ask for its kind",
@@ -296,7 +321,7 @@ namespace MinerBot_2._0.Requests
 
         static string Many(Rejection reason) => reason switch
         {
-            Rejection.Form => "they aren't in the form the dashboard writes",
+            Rejection.Form => "they aren't in the form MinerBot's staff pages write",
             Rejection.Signature => "their signature didn't match",
             Rejection.Kind => "their kind isn't on the bot's list",
             Rejection.Role => "their role may not ask for their kind",
@@ -308,7 +333,7 @@ namespace MinerBot_2._0.Requests
         // The longest name Discord gives a server
         const int ServerNameLimit = 100;
 
-        // The name the dashboard had for who asked, shortened for a message
+        // The name the writer had for who asked, shortened for a message
         const int NameLimit = 32;
 
         static string Name(string? name) => CodeSpan(name, NameLimit, "no name");

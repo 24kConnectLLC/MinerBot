@@ -149,7 +149,7 @@ namespace MinerBot.Dashboard.Tests
             Assert.Equal(AuditRole.Owner, audit.actor_role);
             Assert.Null(audit.ip);
 
-            Assert.True(await db.Requests().Claim(row.id, BotRun, Now(clock)));
+            Assert.True(await db.Requests().Claim(row.id, BotRun, Now(clock), RequestSigners.Server));
             Assert.True(await db.Requests().Finish(row.id, BotRun, RequestStates.Done, "Cleared the armor-name and latest-maps caches.", null, Now(clock)));
 
             var (exit, output) = await run.EndAsync();
@@ -173,7 +173,7 @@ namespace MinerBot.Dashboard.Tests
 
             var run = Start(db, clock, null, loggers, "caches.clear");
             var row = await RequestAsync(db);
-            Assert.True(await db.Requests().Claim(row.id, BotRun, Now(clock)));
+            Assert.True(await db.Requests().Claim(row.id, BotRun, Now(clock), RequestSigners.Server));
             Assert.True(await db.Requests().Finish(row.id, BotRun, RequestStates.Done, "Cleared the armor-name and latest-maps caches.", null, Now(clock)));
             var (exit, _) = await run.EndAsync();
 
@@ -194,7 +194,7 @@ namespace MinerBot.Dashboard.Tests
             var run = Start(db, clock, "Live check of PR 9", "posts.pause");
             var row = await RequestAsync(db);
             Assert.Equal("Live check of PR 9", row.argument);
-            Assert.True(await db.Requests().Claim(row.id, BotRun, Now(clock)));
+            Assert.True(await db.Requests().Claim(row.id, BotRun, Now(clock), RequestSigners.Server));
             await db.Requests().SavePause(true, "Live check of PR 9", Now(clock), FirstOwner, row.id, Now(clock));
             Assert.True(await db.Requests().Finish(row.id, BotRun, RequestStates.Done, "Posts are paused.", null, Now(clock)));
             var (exit, output) = await run.EndAsync();
@@ -206,7 +206,7 @@ namespace MinerBot.Dashboard.Tests
             run = Start(db, clock, "https://steamcommunity.com/id/made_up_name/", "steam.lookup");
             row = await RequestAsync(db, row.id);
             Assert.Equal("made_up_name", row.argument);
-            Assert.True(await db.Requests().Claim(row.id, BotRun, Now(clock)));
+            Assert.True(await db.Requests().Claim(row.id, BotRun, Now(clock), RequestSigners.Server));
             Assert.True(await db.Requests().Finish(row.id, BotRun, RequestStates.Done, "That link is account [U:1:12345].", 12345, Now(clock)));
             (exit, output) = await run.EndAsync();
             Assert.Equal(0, exit);
@@ -217,7 +217,7 @@ namespace MinerBot.Dashboard.Tests
             row = await RequestAsync(db, row.id);
             Assert.Equal((ulong?)1000000000000000005, row.guild_id);
             Assert.Equal((ulong?)1000000000000000006, row.channel_id);
-            Assert.True(await db.Requests().Claim(row.id, BotRun, Now(clock)));
+            Assert.True(await db.Requests().Claim(row.id, BotRun, Now(clock), RequestSigners.Server));
             Assert.True(await db.Requests().Finish(row.id, BotRun, RequestStates.Done, "Sent a test message.", 1000000000000000099, Now(clock)));
             (exit, output) = await run.EndAsync();
             Assert.Equal(0, exit);
@@ -226,7 +226,7 @@ namespace MinerBot.Dashboard.Tests
             // Refused, without a claim, with the settings after it
             run = Start(db, clock, "Live check", "status.set");
             row = await RequestAsync(db, row.id);
-            Assert.True(await db.Requests().Decide(row.id, BotRun, RequestStates.Refused, "The bot takes this at most 6 times an hour.", Now(clock)));
+            Assert.True(await db.Requests().Decide(row.id, BotRun, RequestStates.Refused, "The bot takes this at most 6 times an hour.", Now(clock), null));
             (exit, output) = await run.EndAsync();
             Assert.Equal(1, exit);
             Assert.Contains($"Refused at {Clock(Now(clock))} UTC: The bot takes this at most 6 times an hour.", output);
@@ -234,7 +234,7 @@ namespace MinerBot.Dashboard.Tests
 
             run = Start(db, clock, null, "job.notifications");
             row = await RequestAsync(db, row.id);
-            Assert.True(await db.Requests().Claim(row.id, BotRun, Now(clock)));
+            Assert.True(await db.Requests().Claim(row.id, BotRun, Now(clock), RequestSigners.Server));
             Assert.True(await db.Requests().Finish(row.id, BotRun, RequestStates.Failed, "The notification job failed" + (char)27 + "[31m.", null, Now(clock)));
             (exit, output) = await run.EndAsync();
             Assert.Equal(1, exit);
@@ -255,7 +255,7 @@ namespace MinerBot.Dashboard.Tests
 
             var run = Start(db, clock, null, "bot.restart");
             var row = await RequestAsync(db);
-            Assert.True(await db.Requests().Claim(row.id, BotRun, Now(clock)));
+            Assert.True(await db.Requests().Claim(row.id, BotRun, Now(clock), RequestSigners.Server));
             Assert.True(await db.Requests().Finish(row.id, BotRun, RequestStates.Done, "The bot is restarting. It's usually back within a minute.", null, Now(clock)));
 
             // The old run's row stays a while, then a new run writes its own before it's on Discord, then stops once it's on
@@ -281,7 +281,7 @@ namespace MinerBot.Dashboard.Tests
             // start, before its status row says it's up, as of its next 5-second sample
             run = Start(db, clock, null, "bot.restart");
             row = await RequestAsync(db, row.id);
-            Assert.True(await db.Requests().Claim(row.id, NextRun, Now(clock)));
+            Assert.True(await db.Requests().Claim(row.id, NextRun, Now(clock), RequestSigners.Server));
             Assert.True(await db.Requests().Finish(row.id, NextRun, RequestStates.Done, "The bot is restarting. It's usually back within a minute.", null, Now(clock)));
             clock.Advance(TimeSpan.FromSeconds(38));
             await db.Status().AddEvents([new BotEvent { run_id = LaterRun, seq = 1, at = Now(clock).AddSeconds(-4), kind = EventWords.DiscordConnected, level = EventLevel.Info }]);
@@ -303,7 +303,7 @@ namespace MinerBot.Dashboard.Tests
             // That run takes another restart, and never comes back
             run = Start(db, clock, null, "bot.restart");
             row = await RequestAsync(db, row.id);
-            Assert.True(await db.Requests().Claim(row.id, LaterRun, Now(clock)));
+            Assert.True(await db.Requests().Claim(row.id, LaterRun, Now(clock), RequestSigners.Server));
             Assert.True(await db.Requests().Finish(row.id, LaterRun, RequestStates.Done, "The bot is restarting. It's usually back within a minute.", null, Now(clock)));
             await StepUntilEndedAsync(clock, run);
 
@@ -371,7 +371,7 @@ namespace MinerBot.Dashboard.Tests
             run = Start(db, clock, null, "steam.renew");
             row = await RequestAsync(db, row.id);
             var claimed = Now(clock);
-            Assert.True(await db.Requests().Claim(row.id, BotRun, claimed));
+            Assert.True(await db.Requests().Claim(row.id, BotRun, claimed, RequestSigners.Server));
             await StepUntilEndedAsync(clock, run);
             (exit, output) = await run.EndAsync();
 

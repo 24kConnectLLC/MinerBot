@@ -4,7 +4,8 @@
 # Usage:
 #   ./status.sh               the containers, images, recent deploys, a running action, backups, the certificate,
 #                             nginx, the dashboard's socket and proxy key, the public home page, the request-signing key
-#                             in both env files and both containers, the disk and the move's leftovers
+#                             in both env files and both containers, the website's key in bot.env and the bot's
+#                             container, the disk and the move's leftovers
 #   ./status.sh --check       the nightly check from /etc/cron.d/minerbot: one line per problem and exit 1, so cron mails
 #                             it; nothing and exit 0 when all is well
 #   ./status.sh --mail-test   sends one message to root, to prove that cron's mail about failures reaches you
@@ -123,7 +124,7 @@ show_images() {   # show_images bot|dashboard
 }
 
 show() {
-    local service newest hours ends days out n avail commit user group old why answer key_ok
+    local service newest hours ends days out n avail commit user group old why answer key_ok site_key
     local -a keys
     echo "MinerBot on this server, $(date -u +%Y-%m-%dT%H:%M:%SZ)"
     echo
@@ -220,6 +221,26 @@ show() {
                 printf '  %s\n' "${keys[@]:1}"
             fi
         fi
+    fi
+    # The key the website signs its requests to the bot with, in bot.env and the bot's container, only compared, whether
+    # or not the dashboard is set up
+    keys=()
+    out=$(site_key_problems) || out=
+    while IFS= read -r -t 5 why; do
+        if [ -n "$why" ]; then
+            keys+=("$why")
+        fi
+    done <<< "$out"
+    site_key=$(env_value "$home/bot.env" SITE_REQUEST_SIGNING_KEY 2> /dev/null) || site_key=
+    if [ ${#keys[@]} -gt 0 ]; then
+        echo "Site request key: ${keys[0]}"
+        if [ ${#keys[@]} -gt 1 ]; then
+            printf '  %s\n' "${keys[@]:1}"
+        fi
+    elif [ -z "$site_key" ]; then
+        echo "Site request key: none in bot.env, so the bot takes no requests from the website"
+    else
+        echo "Site request key: in bot.env, unlike the server's key, and the same in the bot's container if it exists"
     fi
 
     avail=$(free_kib /) || avail=0
@@ -348,6 +369,16 @@ check() {
             fi
         done <<< "$out"
     fi
+
+    # The website's request-signing key, whether or not the dashboard is set up: malformed, the same key as the
+    # server's, or the bot on another one than bot.env holds. Nothing while it's empty, which turns the website's
+    # requests off. Only compared, never printed.
+    out=$(site_key_problems) || out=
+    while IFS= read -r -t 5 line; do
+        if [ -n "$line" ]; then
+            problems+=("$line")
+        fi
+    done <<< "$out"
 
     if [ ! -f "$cloudflare_list" ]; then
         problems+=("cPanel's list of Cloudflare's addresses, $cloudflare_list, is missing, so nginx refuses every visitor to the dashboard.")
