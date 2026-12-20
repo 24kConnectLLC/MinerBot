@@ -1,9 +1,9 @@
 namespace DataAccessLibrary.Requests.Models
 {
-    // A request to the bot as the dashboard's pages show it: every column of bot_commands but the key and the signature,
-    // which no page needs. The names match the columns. A time is null while the bot hasn't written it, and also when the
-    // row holds one MySql.Data can't read, such as 0000-00-00, which MariaDB's default mode lets the dashboard's own login
-    // write. Every time comes back marked UTC.
+    // A request to the bot as the dashboard's pages show it: every column of bot_commands but the key, the signature
+    // and signed_with, which no page needs. The names match the columns. A time is null while the bot hasn't written
+    // it, and also when the row holds one MySql.Data can't read, such as 0000-00-00, which MariaDB's default mode lets
+    // the dashboard's own login write. Every time comes back marked UTC.
     public sealed class RequestPageRow
     {
         public ulong id { get; set; }

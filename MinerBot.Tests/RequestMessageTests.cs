@@ -8,9 +8,9 @@ using SteamWebAPIAccess;
 
 namespace MinerBot.Tests
 {
-    // The owner's direct messages about the dashboard's requests: after each Owner-level one, whatever its outcome, never
-    // after an Admin's, a refusal or an expiry, with who asked in a code span, and in the bot's history only the request's
-    // number, its label and its outcome, because Admins read it
+    // The owner's direct messages about the signed requests: after each Owner-level one, whatever its outcome, never after
+    // an Admin's, a refusal or an expiry, with who asked in a code span and the key that verified it, and in the bot's
+    // history only the request's number, its label and its outcome, because Admins read it
     [Collection("Discord")]
     public class RequestMessageTests
     {
@@ -51,7 +51,8 @@ namespace MinerBot.Tests
             Assert.Equal(RequestStates.Done, bot.Row(id).state);
 
             // A job's time is the run's own, in whole seconds
-            Assert.Equal($"{kind.Label}, asked for on the MinerBot dashboard by `Owner` (Discord ID 123456789012345678), request 1: {result}",
+            Assert.Equal($"{kind.Label}, asked for on MinerBot's staff pages by `Owner` (Discord ID 123456789012345678), request 1, signed with the server's key (the dashboard or "
+                + $"request.sh): {result}",
                 Regex.Replace(Assert.Single(bot.Messages())!, @"ran in \d+ s", "ran in 0 s"));
             Assert.Equal(RequestDmStates.Sent, bot.Row(id).dm_state);
             Assert.Equal($"request 1: {kind.Label}, done", Assert.Single(bot.Events(BotEvents.AlertSent)).Detail);
@@ -78,7 +79,7 @@ namespace MinerBot.Tests
 
             Assert.All(quiet, id => Assert.Null(bot.Row(id).dm_state));
             Assert.All(quiet, id => Assert.NotNull(bot.Row(id).state));
-            Assert.StartsWith("Dashboard sign-in: ", Assert.Single(bot.Messages()));
+            Assert.StartsWith("Staff access: ", Assert.Single(bot.Messages()));
             Assert.Equal(RequestDmStates.Sent, bot.Row(signin).dm_state);
         }
 
@@ -157,8 +158,9 @@ namespace MinerBot.Tests
 
             await bot.TickAsync();
 
-            Assert.Equal("Pause posts, asked for on the MinerBot dashboard by `Jane Doe` (Discord ID 4242424242), request 1: Posts are paused. New armor, maps and lobbies "
-                + "wait, and go out at the resume unless they waited too long to be news. The reason given: `Maintenance window`.", Assert.Single(bot.Messages()));
+            Assert.Equal("Pause posts, asked for on MinerBot's staff pages by `Jane Doe` (Discord ID 4242424242), request 1, signed with the server's key (the dashboard or "
+                + "request.sh): Posts are paused. New armor, maps and lobbies wait, and go out at the resume unless they waited too long to be news. The reason given: "
+                + "`Maintenance window`.", Assert.Single(bot.Messages()));
             Assert.Equal("request 1: Pause posts, done", Assert.Single(bot.Events(BotEvents.AlertSent)).Detail);
             Assert.All(bot.Recorder.PeekEvents(1000), row => Assert.True(row.detail == null || !(row.detail.Contains("Jane") || row.detail.Contains("4242424242")
                 || row.detail.Contains("Maintenance")), row.detail));
@@ -204,11 +206,11 @@ namespace MinerBot.Tests
 
             await bot.TickAsync();
 
-            Assert.Equal("Dashboard sign-in: `Jane` (Discord ID 4242424242) signed in as Admin at 12:06 UTC on 2026-11-20 (request 1). If that wasn't them, take them "
-                + "off the lists with ./setup-dashboard.sh, which ends their sessions at their next click, and check the dashboard's audit log.", Assert.Single(bot.Messages()));
+            Assert.Equal("Staff access: `Jane` (Discord ID 4242424242) was let into MinerBot's staff pages as Admin at 12:06 UTC on 2026-11-20 (request 1), signed with "
+                + "the server's key (the dashboard or request.sh). If that wasn't them, take away their access and check the bot audit log.", Assert.Single(bot.Messages()));
             Assert.Equal((RequestStates.Done, "The owner was sent a direct message about this sign-in.", RequestDmStates.Sent),
                 (bot.Row(signin).state, bot.Row(signin).result, bot.Row(signin).dm_state));
-            Assert.Equal("request 1: a dashboard sign-in", Assert.Single(bot.Events(BotEvents.AlertSent)).Detail);
+            Assert.Equal("request 1: a sign-in to the staff pages", Assert.Single(bot.Events(BotEvents.AlertSent)).Detail);
 
             Assert.Equal((RequestStates.Refused, "This request's details don't fit its kind: it takes no text. The bot didn't act on it."),
                 (bot.Row(withAddress).state, bot.Row(withAddress).result));
@@ -234,16 +236,16 @@ namespace MinerBot.Tests
             Forged();
             await bot.TickAsync();
 
-            Assert.Equal(["MinerBot refused dashboard request 1: its signature didn't match the bot's key. Either something other than the dashboard wrote it, or the "
-                + "request key changed and the bot wasn't recreated. ./status.sh --check on the server says which. Further refusals within the hour aren't sent; the Bot "
-                + "page lists every one."], bot.Messages());
+            Assert.Equal(["MinerBot refused request 1: its signature didn't match a key the bot holds. Either something without the key wrote it, or its writer and the bot "
+                + "hold different keys, as when a key changed and the bot wasn't recreated. ./status.sh --check on the server says which. Further refusals within the hour "
+                + "aren't sent; the Bot page lists every one."], bot.Messages());
 
             bot.Move(TimeSpan.FromMinutes(31));
             var later = Forged();
             await bot.TickAsync();
 
             Assert.Equal(2, bot.Messages().Count);
-            Assert.StartsWith($"MinerBot refused dashboard request {later}: ", bot.Messages()[1]);
+            Assert.StartsWith($"MinerBot refused request {later}: ", bot.Messages()[1]);
             Assert.Equal(["request 1: refused, its signature didn't match", $"request {later}: refused, its signature didn't match"],
                 bot.Events(BotEvents.AlertSent).Select(row => row.Detail));
         }
@@ -261,10 +263,10 @@ namespace MinerBot.Tests
 
             await bot.TickAsync();
 
-            Assert.Equal("This request isn't in the form the dashboard writes, so the bot didn't act on it.", bot.Row(form).result);
-            Assert.Equal([$"MinerBot refused dashboard request {form}: it isn't in the form the dashboard writes, so something other than the dashboard wrote it. "
-                + "Further refusals within the hour aren't sent; the Bot page lists every one."], bot.Messages());
-            Assert.Equal([$"request {form}: refused, not in the dashboard's form"], bot.Events(BotEvents.AlertSent).Select(row => row.Detail));
+            Assert.Equal("This request isn't in the form MinerBot's staff pages write, so the bot didn't act on it.", bot.Row(form).result);
+            Assert.Equal([$"MinerBot refused request {form}: it isn't in the form MinerBot's staff pages write, so something else wrote it. Further refusals within the hour "
+                + "aren't sent; the Bot page lists every one."], bot.Messages());
+            Assert.Equal([$"request {form}: refused, not in the staff pages' form"], bot.Events(BotEvents.AlertSent).Select(row => row.Detail));
 
             bot.Move(TimeSpan.FromMinutes(30));
             bot.Data.Add(SignedRequests.Row(RequestFields.New(RequestFields.NewKey(), RequestKinds.Find(RequestKinds.CachesClear)!, SignedRequests.OwnerId, "Owner",
@@ -291,7 +293,7 @@ namespace MinerBot.Tests
                 .Append(RequestTexts.InterruptedEvent(longest, longestKind))
                 .Append(RequestTexts.StillPaused(DateTime.MaxValue, longest))
                 .Append(RequestTexts.ByRequest(longest))
-                .Append(RequestTexts.RequestsOff("isn't 64 hexadecimal digits in small letters"))
+                .Append(RequestTexts.RequestsOff("isn't 64 hexadecimal digits in small letters", "isn't 64 hexadecimal digits in small letters"))
                 .ToList();
 
             Assert.All(recorded, text => Assert.True(text.Length <= 300, $"{text.Length} characters: {text}"));

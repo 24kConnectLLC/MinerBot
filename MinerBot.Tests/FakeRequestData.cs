@@ -72,11 +72,13 @@ namespace MinerBot.Tests
                 (rows[id].state, rows[id].run_id, rows[id].claimed_at) = (RequestStates.Running, runId, at);
         }
 
-        // A row another run finished, as a restart's own row is before the bot stops
-        public void FinishFor(ulong id, ulong runId, DateTime at, string state)
+        // A row another run finished, as a restart's own row is before the bot stops, with the key that verified it if that
+        // run recorded one
+        public void FinishFor(ulong id, ulong runId, DateTime at, string state, string? signedWith = null)
         {
             lock (gate)
-                (rows[id].state, rows[id].run_id, rows[id].claimed_at, rows[id].ended_at, rows[id].result) = (state, runId, at, at, "Finished by another run.");
+                (rows[id].state, rows[id].run_id, rows[id].claimed_at, rows[id].ended_at, rows[id].result, rows[id].signed_with) =
+                    (state, runId, at, at, "Finished by another run.", signedWith);
         }
 
         public IReadOnlyList<BotRequestRow> Rows
@@ -115,23 +117,29 @@ namespace MinerBot.Tests
             return rows.TryGetValue(id, out var row) ? Copy(row) : null;
         });
 
-        public Task<bool> Decide(ulong id, ulong runId, string state, string result, DateTime now)
+        public Task<bool> Decide(ulong id, ulong runId, string state, string result, DateTime now, string? signedWith)
         {
             if (state is not (RequestStates.Refused or RequestStates.Expired))
                 throw new ArgumentException("A request is decided refused or expired", nameof(state));
+
+            if (signedWith != null && !RequestSigners.IsKnown(signedWith))
+                throw new ArgumentException("The key that verified a request is server or site", nameof(signedWith));
 
             return Answer(nameof(Decide), () =>
             {
                 if (!rows.TryGetValue(id, out var row) || row.state != null)
                     return false;
 
-                (row.state, row.run_id, row.ended_at, row.result) = (state, runId, now, Clip(result));
+                (row.state, row.run_id, row.ended_at, row.result, row.signed_with) = (state, runId, now, Clip(result), signedWith);
                 return true;
             });
         }
 
-        public Task<bool> Claim(ulong id, ulong runId, DateTime now)
+        public Task<bool> Claim(ulong id, ulong runId, DateTime now, string signedWith)
         {
+            if (!RequestSigners.IsKnown(signedWith))
+                throw new ArgumentException("A request is taken only once a key verified it", nameof(signedWith));
+
             BeforeClaim?.Invoke(id);
 
             return Answer(nameof(Claim), () =>
@@ -139,7 +147,7 @@ namespace MinerBot.Tests
                 if (!rows.TryGetValue(id, out var row) || row.state != null || row.expires_at <= now)
                     return false;
 
-                (row.state, row.run_id, row.claimed_at) = (RequestStates.Running, runId, now);
+                (row.state, row.run_id, row.claimed_at, row.signed_with) = (RequestStates.Running, runId, now, signedWith);
                 return true;
             });
         }
@@ -273,7 +281,8 @@ namespace MinerBot.Tests
             ended_at = row.ended_at,
             result = row.result,
             result_number = row.result_number,
-            dm_state = row.dm_state
+            dm_state = row.dm_state,
+            signed_with = row.signed_with
         };
 
         static BotSettingsRow Copy(BotSettingsRow settings) => new()

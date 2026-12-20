@@ -1,4 +1,5 @@
 using DataAccessLibrary.Migrations;
+using MinerBot.Shared.Requests;
 using System.Text.RegularExpressions;
 
 namespace DataAccessLibrary.Tests
@@ -83,7 +84,8 @@ namespace DataAccessLibrary.Tests
             ["0002_bot_status"] = "57cde1d9086d53d5d69c3009c3741e8ef126b3842ce57057b4830b54b199e597",
             ["0003_guilds"] = "25b0b8bd493209061734510450bd598124afd5dedc21571e0a58df0c97b6a285",
             ["0004_bot_requests"] = "ac9003787d6b2ffded792ad9832af4c90ae0494ccd922e25c32e5a945f674a62",
-            ["0005_posting"] = "e66550e18d60662b969a3875b883aae88a604215ac45deac023e0f962045d22a"
+            ["0005_posting"] = "e66550e18d60662b969a3875b883aae88a604215ac45deac023e0f962045d22a",
+            ["0006_request_signer"] = "1cfd4368d8b305d906d97db1f69fa51144406f2dde63ee30a827cd76cf4321cc"
         };
 
         [Fact]
@@ -281,6 +283,31 @@ namespace DataAccessLibrary.Tests
 
             foreach (var count in new[] { "lobbies", "players", "slots", "current_lobbies", "current_players", "full_lobbies", "gamenight_lobbies", "official_lobbies" })
                 Assert.Contains($"\n  {count} SMALLINT UNSIGNED NULL,", fifth.Statements[7]);
+        }
+
+        // The request table's one new column, the key that verified each request: no default, so the logins that add requests
+        // name only their own columns and leave it NULL, and short enough for server or site
+        [Fact]
+        public void SixthMigrationAddsTheKeyThatVerifiedARequest()
+        {
+            var sixth = MigrationScript.Embedded()[5];
+
+            Assert.Equal("0006_request_signer", sixth.Name);
+            Assert.Equal(["ALTER TABLE bot_commands ADD COLUMN IF NOT EXISTS signed_with VARCHAR(6) NULL"], sixth.Statements);
+            Assert.All(RequestSigners.All, signer => Assert.InRange(signer.Length, 1, 6));
+        }
+
+        // The website copies the migrations into its tests with each file's SHA-256, as it copies the contract files,
+        // and its self-check holds their checksums to schema_version's, which MigrationScript takes of the text with LF
+        // line ends (the spec's 3.8 and 3.8.1). So they keep LF in every checkout, as the contract files do, and a
+        // copy's SHA-256 is its checksum above, whichever checkout it came from.
+        [Fact]
+        public void TheFilesTheWebsiteCopiesKeepLfInEveryCheckout()
+        {
+            var rules = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "gitattributes")).Select(line => line.Trim()).ToList();
+
+            Assert.Contains("DataAccessLibrary/Migrations/*.sql text eol=lf", rules);
+            Assert.Contains("MinerBot.Shared.Tests/Contracts/*.json text eol=lf", rules);
         }
 
         static string TableName(string statement) => Regex.Match(statement, @"^CREATE TABLE IF NOT EXISTS (\w+)").Groups[1].Value;

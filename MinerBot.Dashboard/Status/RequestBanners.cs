@@ -121,8 +121,10 @@ namespace MinerBot.Dashboard.Status
         // dashboard didn't sign, and for the checks it makes once the signature passed: a kind it doesn't know, a role, an
         // expiry, a time or details that don't fit. Those rows the dashboard signed, so the two apps run different versions,
         // as after a deploy or a rollback of one of them. The bot's words for the first two, which its event's detail holds,
-        // as RequestBannerTests reads them from its source.
-        public static readonly IReadOnlyList<string> UnsignedReasons = ["the form the dashboard writes", "signature didn't match"];
+        // as RequestBannerTests reads them from its source: a row in another form in the words of the bots before port M2,
+        // which named the dashboard, and in today's, so events an older bot wrote, or one put back by a rollback writes,
+        // still read the right way; and a signature that didn't match, in every bot's words.
+        public static readonly IReadOnlyList<string> UnsignedReasons = ["the form the dashboard writes", "the form MinerBot's staff pages write", "signature didn't match"];
 
         // Banner 4's words for the latest refusal: the versions' when the dashboard signed it, the forger's when it didn't. An
         // earlier refusal in the day of a row it didn't sign, which BannerReads reads when the latest was signed, still comes

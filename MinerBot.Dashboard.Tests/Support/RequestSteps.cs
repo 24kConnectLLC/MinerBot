@@ -86,13 +86,13 @@ namespace MinerBot.Dashboard.Tests.Support
 
         // The bot's part: taking a request, ending one it took, deciding one without taking it, and its message to the owner
         public static async Task ClaimAsync(MariaDbFixture db, ulong id, DateTime at, ulong run = Run) =>
-            Assert.True(await db.Requests().Claim(id, run, at), $"The bot couldn't take request {id}");
+            Assert.True(await db.Requests().Claim(id, run, at, RequestSigners.Server), $"The bot couldn't take request {id}");
 
         public static async Task FinishAsync(MariaDbFixture db, ulong id, string state, string result, DateTime at, ulong? number = null, ulong run = Run) =>
             Assert.True(await db.Requests().Finish(id, run, state, result, number, at), $"The bot couldn't end request {id}");
 
         public static async Task DecideAsync(MariaDbFixture db, ulong id, string state, string result, DateTime at, ulong run = Run) =>
-            Assert.True(await db.Requests().Decide(id, run, state, result, at), $"The bot couldn't decide request {id}");
+            Assert.True(await db.Requests().Decide(id, run, state, result, at, null), $"The bot couldn't decide request {id}");
 
         public static async Task DmAsync(MariaDbFixture db, ulong id, string dm) =>
             Assert.True(await db.Requests().SetDm(id, dm), $"The bot couldn't record its message about request {id}");

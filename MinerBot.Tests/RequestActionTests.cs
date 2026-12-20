@@ -292,7 +292,7 @@ namespace MinerBot.Tests
             var sent = Assert.Single(bot.Posts());
             Assert.True(string.IsNullOrEmpty(sent.Content));
             Assert.Equal(["MinerBot test message"], sent.EmbedTitles);
-            Assert.Equal(["MinerBot can post in this channel. This test was sent from MinerBot's dashboard."], sent.EmbedDescriptions);
+            Assert.Equal(["MinerBot can post in this channel. This test was sent from MinerBot's staff pages."], sent.EmbedDescriptions);
             Assert.DoesNotContain("zz-marker", sent.Body);
         }
 
@@ -568,7 +568,7 @@ namespace MinerBot.Tests
             await WaitUntilAsync(() => bot.Discord.StepNames.Contains(nameof(FakeGuildData.DeleteGuild)), "The website's channel settings were never deleted");
             await writer.TickAsync(TestContext.Current.CancellationToken);
 
-            Assert.Equal((FakeDiscord.GuildId, (string?)"left on dashboard request 1"), copy.Leaves.Select(leave => (leave.GuildId, leave.Detail)).Single());
+            Assert.Equal((FakeDiscord.GuildId, (string?)"left on request 1"), copy.Leaves.Select(leave => (leave.GuildId, leave.Detail)).Single());
         }
 
         // Discord said no, so a later leave, such as the server removing the bot, isn't recorded as the request's
@@ -799,7 +799,7 @@ namespace MinerBot.Tests
 
             const string Lost = "MinerBot's database didn't confirm the change: the call failed before its answer came. The bot reads it back and follows what it holds.";
             Assert.Equal((RequestStates.Unknown, (string?)Lost), Outcome(bot, id));
-            Assert.EndsWith($"request 1: {Lost} The status text: `Read back`.", Assert.Single(bot.Messages()));
+            Assert.EndsWith($"request 1, signed with the server's key (the dashboard or request.sh): {Lost} The status text: `Read back`.", Assert.Single(bot.Messages()));
             Assert.Null(bot.Presence.Wanted);
 
             await bot.TickAsync();

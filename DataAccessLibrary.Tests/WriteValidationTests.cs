@@ -578,20 +578,25 @@ namespace DataAccessLibrary.Tests
         }
 
         // The bot's own writes of a request's end and its settings: only the states each may write, a result that says
-        // something, times in UTC, and a reason and a status text that fit their columns. A mistake in the bot, refused
-        // before any SQL.
+        // something, times in UTC, a reason and a status text that fit their columns, and the key that verified a request
+        // by its word alone, which a claim can't be without. A mistake in the bot, refused before any SQL.
         [Fact]
         public async Task RequestWritesThatCantBeSavedAreRefused()
         {
             var requests = new BotRequestData(database, NoDatabase.Names);
             var now = DateTime.UtcNow;
 
-            await RefusedAsync(() => requests.Decide(1, 1, RequestStates.Done, "Done", now));
-            await RefusedAsync(() => requests.Decide(1, 1, RequestStates.Running, "Running", now));
-            await RefusedAsync(() => requests.Decide(1, 1, "Refused", "Refused", now));
-            await RefusedAsync(() => requests.Decide(1, 1, RequestStates.Refused, "", now));
-            await RefusedAsync(() => requests.Decide(1, 1, RequestStates.Refused, "Refused", DateTime.Now));
-            await RefusedAsync(() => requests.Claim(1, 1, DateTime.Now));
+            await RefusedAsync(() => requests.Decide(1, 1, RequestStates.Done, "Done", now, null));
+            await RefusedAsync(() => requests.Decide(1, 1, RequestStates.Running, "Running", now, null));
+            await RefusedAsync(() => requests.Decide(1, 1, "Refused", "Refused", now, null));
+            await RefusedAsync(() => requests.Decide(1, 1, RequestStates.Refused, "", now, null));
+            await RefusedAsync(() => requests.Decide(1, 1, RequestStates.Refused, "Refused", DateTime.Now, null));
+            await RefusedAsync(() => requests.Claim(1, 1, DateTime.Now, RequestSigners.Server));
+            await RefusedAsync(() => requests.Decide(1, 1, RequestStates.Refused, "Refused", now, "Server"));
+            await RefusedAsync(() => requests.Decide(1, 1, RequestStates.Expired, "Expired", now, "dashboard"));
+            await RefusedAsync(() => requests.Claim(1, 1, now, null!));
+            await RefusedAsync(() => requests.Claim(1, 1, now, ""));
+            await RefusedAsync(() => requests.Claim(1, 1, now, "website"));
             await RefusedAsync(() => requests.Finish(1, 1, RequestStates.Refused, "Refused", null, now));
             await RefusedAsync(() => requests.Finish(1, 1, RequestStates.Expired, "Expired", null, now));
             await RefusedAsync(() => requests.Finish(1, 1, RequestStates.Running, "Running", null, now));
@@ -621,8 +626,10 @@ namespace DataAccessLibrary.Tests
             var missing = new BotRequestData(database, new DatabaseNames(new Dictionary<DBConnectionName, string>()));
             var now = DateTime.UtcNow;
 
-            await Assert.ThrowsAsync<InvalidOperationException>(() => missing.Decide(1, 1, RequestStates.Expired, new string('r', 400), now));
-            await Assert.ThrowsAsync<InvalidOperationException>(() => missing.Claim(1, 1, now));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => missing.Decide(1, 1, RequestStates.Expired, new string('r', 400), now, null));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => missing.Claim(1, 1, now, RequestSigners.Server));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => missing.Decide(1, 1, RequestStates.Refused, "Refused", now, RequestSigners.Site));
+            await Assert.ThrowsAsync<InvalidOperationException>(() => missing.Claim(1, 1, now, RequestSigners.Site));
             await Assert.ThrowsAsync<InvalidOperationException>(() => missing.Finish(1, 1, RequestStates.Unknown, new string('r', 400), ulong.MaxValue, now));
             await Assert.ThrowsAsync<InvalidOperationException>(() => missing.SetDm(1, RequestDmStates.Failed));
             await Assert.ThrowsAsync<InvalidOperationException>(() => missing.SweepOtherRuns(1, now, new string('r', 400), now));

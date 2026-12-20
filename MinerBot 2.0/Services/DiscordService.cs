@@ -31,10 +31,10 @@ namespace MinerBot_2._0.Services
             [ChannelPermission.EmbedLinks] = "Embed Links"
         };
 
-        // A kind the Owner switched off on MinerBot's dashboard, after its channel, and the line when MinerBot's database
-        // didn't give the switches
-        public const string SwitchedOff = ", switched off on MinerBot's dashboard, so nothing is posted there";
-        public const string SwitchesUnknown = "I couldn't check the dashboard's switches just now, so a kind may be switched off there.";
+        // A kind the Owner switched off on MinerBot's staff pages, the dashboard or the website, after its channel, and the
+        // line when MinerBot's database didn't give the switches
+        public const string SwitchedOff = ", switched off on MinerBot's staff pages, so nothing is posted there";
+        public const string SwitchesUnknown = "I couldn't check the switches on MinerBot's staff pages just now, so a kind may be switched off there.";
 
         private readonly IGuildData _guildData;
         private readonly INotificationData _posting;
@@ -163,8 +163,8 @@ namespace MinerBot_2._0.Services
         }
 
         // Each kind of notification with its channel. A server that never set its channels has no row, so every kind shows as
-        // off. A kind with a channel that the Owner switched off on the dashboard says so, since nothing is posted there, and
-        // announcements have no switch. When the switches couldn't be read, a last line says a kind may be off.
+        // off. A kind with a channel that the Owner switched off on the staff pages says so, since nothing is posted there,
+        // and announcements have no switch. When the switches couldn't be read, a last line says a kind may be off.
         public static string ChannelList(Guild? guild, GuildSwitches? switches = null, bool switchesRead = true)
         {
             var list = $"- Armor styles: {Channel(guild?.armor_channel_id, PostSource.Armor)}\n- Workshop maps: {Channel(guild?.map_channel_id, PostSource.Maps)}\n" +

@@ -2,13 +2,13 @@ using DataAccessLibrary.Requests.Models;
 
 namespace DataAccessLibrary.Requests
 {
-    // The bot's side of the dashboard's requests: reading them, deciding, taking and finishing them, and its settings that
-    // only requests change. The dashboard gets IBotRequestQueue instead, which can't do any of this.
+    // The bot's side of the signed requests: reading them, deciding, taking and finishing them, and its settings that only
+    // requests change. The dashboard gets IBotRequestQueue instead, which can't do any of this.
     public interface IBotRequestData
     {
-        Task<bool> Claim(ulong id, ulong runId, DateTime now);
+        Task<bool> Claim(ulong id, ulong runId, DateTime now, string signedWith);
         Task<ClaimCountRow> CountClaims(IReadOnlyCollection<string> kinds, DateTime since, ulong? guildId = null);
-        Task<bool> Decide(ulong id, ulong runId, string state, string result, DateTime now);
+        Task<bool> Decide(ulong id, ulong runId, string state, string result, DateTime now, string? signedWith);
         Task<bool> Finish(ulong id, ulong runId, string state, string result, ulong? number, DateTime now);
         Task<BotRequestRow?> GetRequest(ulong id);
         Task<BotSettingsRow?> GetSettings();
