@@ -1,3 +1,6 @@
 # Shell scripts and the deploy files keep LF line ends, even in a Windows checkout: bash fails on a script with CRLF
 *.sh text eol=lf
 deploy/** text eol=lf
+
+# The contract files the website copies keep LF too, so each has one SHA-256 in every checkout
+MinerBot.Shared.Tests/Contracts/*.json text eol=lf
